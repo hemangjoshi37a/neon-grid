@@ -45,6 +45,12 @@ fun place_bg(img) {
 }
 first_bg = load_bg();
 if (first_bg) place_bg(first_bg);
+// At boot the pictures inside the boot image are as old as the image (an old wallpaper). Nothing is shown
+// until the fresh ones are read from the real disk; then everything fades in. Shutdown starts at once.
+global.ready = 1;
+if (is_boot) global.ready = 0;
+global.ready_at = 0;
+bg.SetOpacity(global.ready);
 
 for (i = 0; i < SHAPES; i++) {
     shape_a[i] = load("shape-a-" + pad2(i) + ".png");
@@ -88,6 +94,11 @@ for (i = 0; i < DOTS; i++) {
 }
 
 global.tick = 0;
+if (!global.ready) {                     // nothing old may show while the fresh pictures are read
+    sa.SetOpacity(0); sb.SetOpacity(0); cof.SetOpacity(0); vic.SetOpacity(0); sub.SetOpacity(0);
+    for (i = 0; i < ORBITS; i++) orb[i].SetOpacity(0);
+    for (i = 0; i < DOTS; i++) dots[i].SetOpacity(0);
+}
 global.progress = 0;
 global.shown = 0;
 global.helper = 0;
@@ -154,7 +165,18 @@ fun draw_wave(t, fade) {
 fun refresh_cb() {
     global.tick = global.tick + 1;
     t = global.tick;
+    if (!global.ready && t > 320) global.ready = 1;     // the real disk never came: show what there is
+    if (global.ready && global.ready_at == 0) global.ready_at = t;
+    if (!global.ready) {                                 // dark, and read the fresh pictures quickly
+        for (j = 0; j < 14 && global.fresh >= 0; j++) {
+            if (!reload_one(global.fresh)) { global.fresh = -1; global.ready = 1; }
+            else global.fresh = global.fresh + 1;
+        }
+        return;
+    }
+    t = t - global.ready_at;                             // the intro starts when the picture can be shown
     fade = Math.Min(1, t / 35);
+    bg.SetOpacity(fade * fade * (3 - 2 * fade));
 
     // intro: both shapes start together and spring apart
     k = Math.Min(1, t / 60);

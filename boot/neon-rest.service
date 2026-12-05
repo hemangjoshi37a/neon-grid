@@ -2,7 +2,9 @@
 Description=Neon-Grid: bring the boot animation to rest before the login screen loads
 DefaultDependencies=no
 ConditionPathExists=/run/plymouth/pid
-After=plymouth-start.service
+# the same as the login screen waits for, so it runs just before it, not seconds earlier
+After=plymouth-start.service systemd-user-sessions.service gpu-manager.service rc-local.service neon-safeguard.service
+After=cloud-config.service switcheroo-control.service console-setup.service
 Before=display-manager.service gdm.service plymouth-quit.service plymouth-quit-wait.service
 Conflicts=shutdown.target
 

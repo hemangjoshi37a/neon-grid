@@ -99,11 +99,14 @@ install_grub() {
     install -d /etc/default/grub.d
     printf '%s\n' '# Neon-Grid: themed menu for 3 seconds. Delete this file and run update-grub to undo.' \
         "[ -f $GTHEME/theme.txt ] && GRUB_THEME=$GTHEME/theme.txt" \
-        'GRUB_TIMEOUT_STYLE=menu' 'GRUB_TIMEOUT=3' 'GRUB_GFXMODE=1920x1080,auto' > "$GCFG"
+        'GRUB_TIMEOUT_STYLE=menu' 'GRUB_TIMEOUT=3' 'GRUB_GFXMODE=1920x1080,auto' \
+        '# kernel errors (level 3) on the screen made the text console take over the boot animation' \
+        'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT loglevel=3"' > "$GCFG"
     install -m 755 "$here/06_neon_grid" /etc/grub.d/06_neon_grid      # the picture while Linux loads
     if update-grub >/dev/null 2>"$VAR/update-grub.log" && grub-script-check /boot/grub/grub.cfg &&
        [ "$(grep -cE '^[[:space:]]*menuentry ' /boot/grub/grub.cfg)" -ge "$before" ] &&
-       grep -q 'themes/neon-grid/theme.txt' /boot/grub/grub.cfg; then
+       grep -q 'themes/neon-grid/theme.txt' /boot/grub/grub.cfg &&
+       grep -qE '^[[:space:]]*linux[[:space:]].*loglevel=3' /boot/grub/grub.cfg; then
         echo "ok ($before boot entries, all still there)"
     else
         echo "GRUB check failed; previous menu restored"
