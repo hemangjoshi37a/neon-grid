@@ -17,6 +17,14 @@ and everything moves on bezier curves: GRUB, boot, login, desktop, widgets, term
 
 </div>
 
+<div align="center">
+
+**Watch the 1-minute tour**
+
+<a href="https://youtu.be/H0fQkE_bUsY"><img src="https://img.youtube.com/vi/H0fQkE_bUsY/maxresdefault.jpg" alt="Watch the Neon-Grid video on YouTube" width="80%"></a>
+
+</div>
+
 <br>
 
 <img src="docs/art/h-look.svg" alt="One desktop, any wallpaper" width="100%">
