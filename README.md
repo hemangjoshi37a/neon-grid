@@ -42,6 +42,12 @@ This is one desktop with three wallpapers:
 > It also has older/newer buttons, a slideshow (interval and order set in the menu) and a region setting.
 > Source: [hemangjoshi37a/cinnamon-spices-applets](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/bing-wallpaper-gallery/bing-wallpaper%40starcross.dev) (branch `bing-wallpaper-gallery`).
 > Neon-Grid recolours everything for each new picture.
+>
+> **More improved taskbar applets** (kept on our forks):
+> [Combined Monitor](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/combined-monitor-improvements/combined-monitor%40danipin) (graphs, details menu, far lighter),
+> [GPaste Reloaded](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/gpaste-reloaded-improvements/gpaste-reloaded%40feuerfuchs.eu) (search, pins, image previews),
+> [Weather](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/weather-improvements/weather%40mockturtl) (wind forecast, rain outlook),
+> and [fixes for Cinnamon's own applets](https://github.com/hemangjoshi37a/cinnamon/tree/applet-improvements/applet-improvements): sound, calendar, menu, window list, removable drives and power.
 
 <a id="tour"></a>
 <img src="docs/art/h-journey.svg" alt="From power-on to desktop" width="100%">
