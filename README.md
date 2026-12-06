@@ -36,6 +36,12 @@ This is one desktop with three wallpapers:
 
 <img src="docs/art/colours.svg" alt="Any wallpaper goes through neon-palette to the panel, GTK apps, widgets, terminals, browsers and the boot screens" width="100%">
 
+> [!TIP]
+> **A new wallpaper every day:** our improved [Bing Desktop Wallpaper applet](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/bing-wallpaper-gallery/bing-wallpaper%40starcross.dev)
+> keeps earlier days and shows them as a gallery in the panel menu. Rest the pointer on one to preview it live on the desktop, then click to keep it.
+> It also has older/newer buttons, a slideshow and a region setting. It is offered upstream as [linuxmint/cinnamon-spices-applets#9408](https://github.com/linuxmint/cinnamon-spices-applets/pull/9408).
+> Neon-Grid recolours everything for each new picture.
+
 <a id="tour"></a>
 <img src="docs/art/h-journey.svg" alt="From power-on to desktop" width="100%">
 
