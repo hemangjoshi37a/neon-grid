@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -I
+"""Uninstall the application behind a .desktop file (Neon-Grid; used by the start menu's "Uninstall").
+
+Linux Mint ships its own /usr/bin/cinnamon-remove-application; Ubuntu does not. The menu looks for this name on
+PATH. Works out how the app was installed (Debian package, Snap, Flatpak, or a launcher in your home folder), shows
+exactly what will be removed, and asks first. Admin rights come from the system password dialog (pkexec); the
+password is never seen or kept by this script. Nothing is removed without a "Remove" click.
+
+    cinnamon-remove-application FILE.desktop [--dry-run]
+"""
+import configparser
+import os
+import re
+import subprocess
+import sys
+
+# never offered: removing these takes the desktop, login or package system with them
+PROTECTED = re.compile(r"^(cinnamon|cinnamon-core|cinnamon-session|cinnamon-common|muffin|nemo|nemo-data|gdm3|"
+                       r"xorg|xserver-xorg.*|systemd|systemd-sysv|dbus|apt|dpkg|sudo|polkitd?|pkexec|libc6|"
+                       r"network-manager|ubuntu-minimal|ubuntu-standard|linux-image.*|linux-generic.*|grub.*|"
+                       r"snapd|flatpak|gnome-shell|ubuntu-desktop.*|gnome-terminal|kitty|python3|python3-minimal|"
+                       r"plymouth|login|passwd|coreutils|bash)$")
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def zenity(*args):
+    return subprocess.run(["zenity", "--width=460", *args], capture_output=True, text=True).returncode == 0
+
+
+def info(title, text):
+    zenity("--info", "--title", title, "--text", text, "--no-markup") if "--dry-run" not in sys.argv else print(title, "|", text)
+
+
+def ask(title, text, ok="Remove"):
+    if "--dry-run" in sys.argv:
+        print(title, "|", text)
+        return False
+    return zenity("--question", "--title", title, "--text", text, "--no-markup", "--ok-label", ok,
+                  "--cancel-label", "Cancel", "--icon", "dialog-warning")
+
+
+def busy(title, cmd):
+    """Run cmd with a pulsing progress window; return (ok, output)."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    z = subprocess.Popen(["zenity", "--progress", "--pulsate", "--auto-close", "--no-cancel", "--title", title,
+                          "--text", title + "…", "--width=420"], stdin=subprocess.PIPE, text=True)
+    out = p.communicate()[0]
+    try:
+        z.stdin.write("100\n"); z.stdin.close()
+    except OSError:
+        pass
+    z.wait()
+    return p.returncode == 0, out
+
+
+def notify(summary, body=""):
+    subprocess.run(["notify-send", "-i", "edit-delete", "-a", "Uninstall", summary, body])
+
+
+def entry(path):
+    cp = configparser.RawConfigParser(strict=False, interpolation=None)
+    cp.optionxform = str
+    try:
+        cp.read(path, encoding="utf-8")
+        return dict(cp["Desktop Entry"])
+    except (configparser.Error, KeyError, OSError):
+        return {}
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not args:
+        print(__doc__.strip()); return 2
+    path = os.path.realpath(args[0])
+    e = entry(path)
+    name = e.get("Name", os.path.basename(path)[:-8])
+    home = os.path.expanduser("~")
+
+    # Flatpak
+    fp = e.get("X-Flatpak")
+    if fp or "/flatpak/exports/" in path:
+        app = fp or os.path.basename(path)[:-8]
+        where = "--user" if path.startswith(home) else "--system"
+        if ask("Uninstall " + name, f"Remove the Flatpak app “{name}” ({app})?\n\nIts settings in ~/.var/app stay.", "Remove"):
+            ok, out = busy("Removing " + name, ["flatpak", "uninstall", "-y", "--noninteractive", where, app])
+            notify(("Removed " if ok else "Could not remove ") + name, "" if ok else out[-300:])
+        return 0
+
+    # Snap
+    snap = e.get("X-SnapInstanceName") or (os.path.basename(path).split("_")[0] if "/snapd/desktop/" in path else None)
+    if snap:
+        if snap in ("snapd", "core", "core22", "core24", "bare", "snapd-desktop-integration"):
+            info("Uninstall " + name, f"“{snap}” is part of the Snap system and is not offered for removal."); return 0
+        if ask("Uninstall " + name, f"Remove the Snap “{snap}”?\n\nYou will be asked for your password.", "Remove"):
+            ok, out = busy("Removing " + name, ["pkexec", "snap", "remove", snap])
+            notify(("Removed " if ok else "Could not remove ") + name, "" if ok else out[-300:])
+        return 0
+
+    # Debian package
+    r = run(["dpkg-query", "-S", path])
+    if r.returncode == 0 and ":" in r.stdout:
+        pkg = r.stdout.split(":")[0].split(",")[0].strip()
+        sim = run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "remove", pkg], env={**os.environ, "LC_ALL": "C"})
+        gone = re.findall(r"^Remv (\S+)", sim.stdout, re.M)
+        if sim.returncode != 0 or not gone:
+            info("Uninstall " + name, f"The package “{pkg}” cannot be removed right now.\n\n{(sim.stdout + sim.stderr)[-400:]}"); return 0
+        prio = run(["dpkg-query", "-W", "-f", "${Essential} ${Priority}", *gone]).stdout
+        bad = [p for p in gone if PROTECTED.match(p.split(":")[0])]
+        if bad or "yes" in prio.split() or re.search(r"\b(required|important)\b", prio):
+            info("Uninstall " + name, f"Not offered: removing “{pkg}” would also remove part of the system "
+                 f"({', '.join(bad) or 'an essential or required package'}).\n\nUse a terminal if you really mean it."); return 0
+        extra = [p for p in gone if p != pkg]
+        text = f"Remove “{name}” (package {pkg})?"
+        if extra:
+            text += f"\n\nThese depend on it and go too ({len(extra)}):\n  " + "\n  ".join(extra[:12]) + ("\n  …" if len(extra) > 12 else "")
+        text += "\n\nYour own files and settings stay. You will be asked for your password."
+        if ask("Uninstall " + name, text, "Remove"):
+            ok, out = busy("Removing " + name, ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive",
+                                                "apt-get", "remove", "-y", pkg])
+            notify(("Removed " if ok else "Could not remove ") + name, "" if ok else out[-300:])
+        return 0
+
+    # a launcher in the home folder (AppImage, script, web app…): take only the launcher away, into the Trash
+    if path.startswith(home + "/"):
+        if ask("Remove " + name + " from the menu",
+               f"“{name}” was not installed by a package manager; it is only a launcher:\n{path}\n\n"
+               "Move this launcher to the Trash? The program it starts is not touched.", "Move to Trash"):
+            ok = run(["gio", "trash", path]).returncode == 0
+            notify(("Removed " if ok else "Could not remove ") + name + " from the menu")
+        return 0
+
+    info("Uninstall " + name, f"Could not work out how “{name}” was installed, so it is not removed.\n\n{path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

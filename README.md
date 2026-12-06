@@ -91,7 +91,8 @@ Nemo and GNOME Terminal glide when you turn the wheel.
 
 **Command panel.** Hover a card and it opens; click to pin it. End, restart or slow down an app, change the fan mode or
 the power profile. The app table shows what each app does on the disk and on the network, and the Network and Storage
-cards list the same apps from their side. Nothing here runs as root. The eye at the top right hides all widgets.
+cards list the same apps from their side. Storage shows each drive's health (life left, temperature, data written,
+as the drive itself reports it) and Power the battery's wear and charge cycles. Nothing here runs as root. The eye at the top right hides all widgets.
 
 <table>
 <tr>

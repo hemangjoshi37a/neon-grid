@@ -54,6 +54,9 @@ cp "$HERE/systemd/neon-palette.service" "$HOME/.config/systemd/user/"
 chmod +x "$HOME/.config/neon-grid/neon-palette.py" "$HOME/.config/neon-grid/neon-safe"
 mkdir -p "$HOME/.local/bin" && ln -sfn "$HOME/.config/neon-grid/neon-safe" "$HOME/.local/bin/neon-safe"
 mkdir -p "$HOME/.local/bin" && ln -sfn "$HOME/.config/neon-grid/neon-palette.py" "$HOME/.local/bin/neon-palette"
+# "Uninstall" in the start menu: Mint ships /usr/bin/cinnamon-remove-application, Ubuntu does not
+cp "$HERE/config/neon-grid/neon-uninstall" "$HOME/.config/neon-grid/" && chmod +x "$HOME/.config/neon-grid/neon-uninstall"
+[ -e /usr/bin/cinnamon-remove-application ] || ln -sfn "$HOME/.config/neon-grid/neon-uninstall" "$HOME/.local/bin/cinnamon-remove-application"
 if python3 -m venv --system-site-packages "$HOME/.local/share/neon-grid/venv" &&
    "$HOME/.local/share/neon-grid/venv/bin/pip" install -q --no-cache-dir --only-binary=:all: 'materialyoucolor==3.0.4'; then
     systemctl --user daemon-reload

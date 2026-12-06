@@ -966,6 +966,13 @@ local function draw_net(cr, g, e)
 end
 
 -- ===== storage =====
+-- drive health as the drives report it: life left (NVMe 'percent used'), spare blocks, errors, warnings
+local function drive_state(s)
+    local life, spare, thresh = tonumber(s[2]) or -1, tonumber(s[3]) or 100, tonumber(s[4]) or 0
+    if (tonumber(s[9]) or 0) > 0 or (tonumber(s[8]) or 0) > 0 or spare < thresh then return RED, 'check it' end
+    if life >= 0 and life <= 20 then return YELLOW, string.format('%d%% life', life) end
+    return GREEN, life >= 0 and string.format('%d%% life', life) or 'healthy'
+end
 local function draw_disk(cr, g, e)
     local used = n.disk[1] or 0
     local c = used >= 95 and RED or (used >= 88 and YELLOW or CYAN)
@@ -984,8 +991,22 @@ local function draw_disk(cr, g, e)
         note = string.format('%s%.1f GiB in the last %.0f h', ch24 >= 0 and '+' or '', ch24, hrs)
         if perday < -0.5 then note = note .. string.format(', full in %d days', math.floor((n.disk[2] or 0) / -perday)); nc = YELLOW end
     end
-    text(cr, fit(cr, note, MONO, 9.5, false, w), x, y + 112, MONO, 9.5, false, nc, 1, 'l')
-    local extra = mix(0, 100, e)
+    local drives = d.ssd or {}
+    local tagw = 0
+    if #drives > 0 then                         -- the worst drive decides the tag
+        local wc, wl, wv = GREEN, nil, 101
+        for _, s in ipairs(drives) do
+            local sc, sl = drive_state(s)
+            local rank = (sc == RED and -1) or (sc == YELLOW and 0) or (tonumber(s[2]) or 100)
+            if rank < wv then wv, wc, wl = rank, sc, sl end
+        end
+        local tag = 'health ' .. wl
+        tagw = width_of(cr, tag, MONO, 9.5, true) + 14
+        text(cr, tag, x + w, y + 112, MONO, 9.5, true, wc, 1, 'r')
+    end
+    text(cr, fit(cr, note, MONO, 9.5, false, w - tagw), x, y + 112, MONO, 9.5, false, nc, 1, 'l')
+    local hroom = #drives > 0 and (30 + 19 * #drives) or 0
+    local extra = mix(0, 100 + hroom, e)
     local cy, chh = y + 144, h - 144 - 24 - 80 - extra
     local top = math.max(1024, (select(2, stats(n.h_read))), (select(2, stats(n.h_write)))) * 1.1
     text(cr, 'read ' .. rate((n.diskx or {})[1] or 0), x, y + 134, MONO, 9.5, true, CYAN, 1, 'l')
@@ -1012,6 +1033,16 @@ local function draw_disk(cr, g, e)
         local by2 = dy + 6 * 18 + 14
         button(cr, 'FILES', x, by2, bw, false, CYAN, function() act('open', 'files') end)
         button(cr, 'WHAT FILLS IT', x + bw + 8, by2, bw, false, c, function() act('open', 'disk') end)
+        local hy = by2 + 46
+        if #drives > 0 then text(cr, 'DRIVE HEALTH', x, hy, MONO, 8.5, true, DIM, 1, 'l') end
+        for i, s in ipairs(drives) do
+            local sc, sl = drive_state(s)
+            local parts = {sl}
+            if (tonumber(s[5]) or 0) > 0 then parts[#parts + 1] = string.format('%.0f°C', tonumber(s[5])) end
+            if (tonumber(s[7]) or -1) >= 0 then parts[#parts + 1] = string.format('%.1f TB written', tonumber(s[7])) end
+            parts[#parts + 1] = string.format('%s h on', s[6] or '?')
+            fact(cr, (s[1] or 'drive') .. (s[11] == '1' and ' (system)' or ''), table.concat(parts, ' · '), x, hy + 19 * i, w, sc)
+        end
         GA = old
     end
 end
@@ -1191,7 +1222,8 @@ local function draw_power(cr, g, e)
         local dy = py + 74
         fact(cr, 'charge cycles', string.format('%.0f', tonumber(b[5]) or 0), x, dy, w)
         fact(cr, 'energy stored', string.format('%.0f of %.0f Wh', tonumber(b[6]) or 0, tonumber(b[7]) or 0), x, dy + 19, w)
-        fact(cr, 'battery health', pct(tonumber(b[4]) or 0), x, dy + 38, w)
+        fact(cr, 'battery health', (tonumber(b[8]) or 0) > 0 and string.format('%s · holds %.0f of %.0f Wh new', pct(tonumber(b[4]) or 0),
+            tonumber(b[7]) or 0, tonumber(b[8]) or 0) or pct(tonumber(b[4]) or 0), x, dy + 38, w)
         fact(cr, 'processor clock', string.format('%.1f of %.1f GHz', n.load[4] or 0, n.load[5] or 0), x, dy + 57, w)
         local bw2 = bwidth(cr, 'POWER SETTINGS')
         button(cr, 'POWER SETTINGS', x + w - bw2, dy + 70, bw2, false, GREEN, function() act('open', 'power') end)
@@ -1426,16 +1458,16 @@ end
 
 -- ===== data =====
 local function parse(txt)
-    local t = {app = {}, napp = {}, dapp = {}}
+    local t = {app = {}, napp = {}, dapp = {}, ssd = {}}
     for l in (txt or ''):gmatch('[^\n]+') do
         local p = {}
         for x in (l .. '\t'):gmatch('(.-)\t') do p[#p + 1] = x end
         local k = table.remove(p, 1)
-        if k == 'app' or k == 'napp' or k == 'dapp' then t[k][#t[k] + 1] = p elseif k then t[k] = p end
+        if k == 'app' or k == 'napp' or k == 'dapp' or k == 'ssd' then t[k][#t[k] + 1] = p elseif k then t[k] = p end
     end
     local m = {}
     for k, v in pairs(t) do
-        if k ~= 'app' and k ~= 'napp' and k ~= 'dapp' then
+        if k ~= 'app' and k ~= 'napp' and k ~= 'dapp' and k ~= 'ssd' then
             local o = {}
             for i, x in ipairs(v) do o[i] = tonumber(x) or 0 end
             m[k] = o

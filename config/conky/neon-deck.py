@@ -364,8 +364,58 @@ def battery():
         return [num(read(d + "/capacity"), 0.0), read(d + "/status") or "?",
                 num(read(d + "/power_now"), 0.0) / 1e6, 100.0 * full / design if full and design else 0.0,
                 num(read(d + "/cycle_count"), 0.0), num(read(d + "/energy_now"), 0.0) / 1e6,
-                (full or 0.0) / 1e6]
+                (full or 0.0) / 1e6, (design or 0.0) / 1e6]
     return None
+
+
+def busctl(*args):
+    try:
+        r = subprocess.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.UDisks2", *args],
+                           capture_output=True, text=True, timeout=5)
+        return json.loads(r.stdout)["data"][0] if r.returncode == 0 else None
+    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def drive_health():
+    """Health of the internal drives as the drives report it (NVMe SMART / ATA SMART via udisks, no root)."""
+    objs = busctl("/org/freedesktop/UDisks2", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects") or {}
+    root_drive = ""
+    try:
+        src = os.path.realpath(subprocess.run(["findmnt", "-no", "SOURCE", "/"], capture_output=True,
+                                              text=True, timeout=3).stdout.strip())
+        for path, ifs in objs.items():
+            blk = ifs.get("org.freedesktop.UDisks2.Block")
+            if blk and bytes(blk["Device"]["data"]).rstrip(b"\0").decode() == src:
+                root_drive = blk["Drive"]["data"]
+    except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
+        pass
+    out = []
+    for path, ifs in sorted(objs.items()):
+        dr = ifs.get("org.freedesktop.UDisks2.Drive")
+        if not dr or "/drives/" not in path or dr["Removable"]["data"]:
+            continue
+        name = " ".join((dr["Model"]["data"] or "drive").replace("/", " ").split()[:2])[:18]
+        nv = ifs.get("org.freedesktop.UDisks2.NVMe.Controller")
+        ata = ifs.get("org.freedesktop.UDisks2.Drive.Ata")
+        if nv:
+            a = busctl(path, "org.freedesktop.UDisks2.NVMe.Controller", "SmartGetAttributes", "a{sv}", "1",
+                       "auth.no_user_interaction", "b", "true") or {}
+            g = lambda k, d=0: a.get(k, {}).get("data", d)
+            warn = nv.get("SmartCriticalWarning", {}).get("data") or []
+            temp = nv.get("SmartTemperature", {}).get("data", 0)
+            out.append([name, max(0, 100 - g("percent_used")), g("avail_spare", 100), g("spare_thresh", 0),
+                        temp - 273.15 if temp else 0.0, nv.get("SmartPowerOnHours", {}).get("data", 0),
+                        g("total_data_written") / 1e12, g("media_errors"), len(warn), g("unsafe_shutdowns"),
+                        1 if path == root_drive else 0])
+        elif ata and ata.get("SmartEnabled", {}).get("data"):
+            temp = ata.get("SmartTemperature", {}).get("data", 0)
+            out.append([name, -1, 100, 0, temp - 273.15 if temp else 0.0,
+                        ata.get("SmartPowerOnSeconds", {}).get("data", 0) // 3600, -1,
+                        ata.get("SmartNumBadSectors", {}).get("data", 0),
+                        1 if ata.get("SmartFailing", {}).get("data") else 0, 0, 1 if path == root_drive else 0])
+    out.sort(key=lambda r: -r[-1])
+    return out
 
 
 class Log:
@@ -432,6 +482,7 @@ def main():
     psutil.cpu_percent(None)
     fmax = (num(backend("GET_FAN_MAX_SPEED 1"), 5800), num(backend("GET_FAN_MAX_SPEED 2"), 6100))
     apps, tick = [], 0
+    health, health_at = [], -1e9
     keep = {"ctemp": 0.0, "gtemp": 0.0, "fan1": 0.0, "fan2": 0.0, "gpu": 0.0,
             "vused": 0.0, "vtot": 1.0}
 
@@ -574,6 +625,10 @@ def main():
 
         if bat:
             lines.append(row("bat", *bat))
+        if now - health_at > 600:                      # drives update their own figures rarely
+            health, health_at = drive_health(), now
+        for h in health:
+            lines.append(row("ssd", *h))
         # the app table: the busiest by CPU, memory and disk
         pick = {}
         for key, n in (("cpu", 14), ("ram", 14), ("io", 5)):
