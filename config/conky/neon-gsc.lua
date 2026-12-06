@@ -13,7 +13,9 @@ local RANGES = {28, 60, 90, 365}
 local WEEKLY = 120          -- longer ranges are drawn per week
 local GAP_X, GAP_Y = 22, 24 -- gap_x and gap_y of neon-gsc.conf (for the glass)
 local GLASS_TINT = 0.58     -- how much of the background colour lies over the glass
-local FAST, IDLE = 1 / 75, 1 / 25   -- seconds per frame; IDLE is also the longest wait to notice a hover
+local FAST, IDLE = 1 / 75, 1 / 25   -- seconds per frame while something moves / while the pointer is on the board
+local REST = 1                       -- pointer elsewhere: one frame a second (screen sharing has to send every frame);
+                                     -- a pointer event switches to FAST at once
 local PAD = 18              -- space between the outer frame and the content
 local RELOAD_S = 20         -- look for new data this often
 local MOVE_S = 0.38         -- seconds for sections to open and close
@@ -481,7 +483,7 @@ end
 -- ===== state =====
 local view = {x = 0, goal = 0, want = 0}             -- 0 overview, 1 compare
 local hide = dofile(os.getenv('HOME') .. '/.config/conky/neon-hide.lua')
-local vis, vis_moving, HIDDEN = 1, false, 0.1
+local vis, vis_moving, HIDDEN = 1, false, 0.25
 local focus, pinned = nil, nil                    -- {k = 'A'|'S'|'Q', i = n}
 local panel = 0                                   -- hovered comparison chart
 local sprA, sprS, sprQ, sprP = {}, {}, {}, {}
@@ -619,6 +621,7 @@ function conky_gsc_mouse(event)
     if vis < 0.5 and event.type ~= 'mouse_leave' then return false end
     local t = event.type
     last_move = T or 0
+    if (t == 'mouse_move' or t == 'mouse_enter') and T_step ~= FAST then T_step = FAST; conky_set_update_interval(FAST) end
     if t == 'mouse_move' or t == 'mouse_enter' then
         mx, my = (event.x or -1) - PAD, (event.y or -1) - PAD
         if not inside_board then want_since = T or 0 end
@@ -1742,7 +1745,7 @@ function conky_gsc()
     cairo_surface_destroy(cs)
 
     -- frame rate follows what is happening
-    local step = (vis_moving or moving or dirty or (inside_board and T - last_move < 1.5)) and FAST or IDLE
+    local step = (vis_moving or moving or dirty or (inside_board and T - last_move < 1.5)) and FAST or (inside_board and IDLE or REST)
     if step ~= T_step then
         T_step = step
         conky_set_update_interval(step)

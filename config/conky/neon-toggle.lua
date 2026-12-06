@@ -14,7 +14,9 @@ local function hidden()
 end
 
 function conky_toggle_mouse(e)
-    if e.type == 'mouse_enter' or e.type == 'mouse_move' then over = true
+    if e.type == 'mouse_enter' or e.type == 'mouse_move' then
+        over = true
+        if step > 0.04 then step = 0.04; conky_set_update_interval(step) end   -- wake from rest at once
     elseif e.type == 'mouse_leave' then over = false
     elseif e.type == 'button_down' and (e.button == 'left' or e.button == 1 or e.button == nil) then
         press = 1
@@ -70,6 +72,6 @@ function conky_toggle()
     cairo_destroy(cr)
     cairo_surface_destroy(cs)
     local busy = math.abs(hover - (over and 1 or 0)) > 0.004 or math.abs(lid - shut) > 0.004 or press > 0.01
-    local want = busy and 1 / 120 or (over and 0.04 or 0.06)
+    local want = busy and 1 / 120 or (over and 0.04 or 1)               -- at rest: one frame a second
     if want ~= step then step = want; conky_set_update_interval(step) end
 end

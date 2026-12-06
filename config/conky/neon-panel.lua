@@ -12,7 +12,9 @@ local RUN = os.getenv('XDG_RUNTIME_DIR') or '/run/user/1000'
 local PATH = RUN .. '/neon-deck.txt'
 local HISTORY = 150
 local SAMPLE_S = 2          -- seconds between collector samples
-local FAST, IDLE = 1 / 120, 1 / 25  -- seconds per frame; IDLE is also the longest wait to notice a hover
+local FAST, IDLE = 1 / 120, 1 / 25  -- seconds per frame while something moves / while the pointer is on the panel
+local REST = 1                       -- pointer elsewhere: one frame a second (each frame is a full-window repaint that
+                                     -- screen sharing such as RustDesk has to send); a pointer event switches to FAST at once
 local MOVE_S = 0.40         -- seconds for cards to open and close
 
 local CYAN    = {0.00, 0.94, 1.00}
@@ -295,7 +297,7 @@ end
 -- ===== state =====
 local raw, d, n = nil, nil, nil            -- file text, parsed rows, numbers
 local hide = dofile(os.getenv('HOME') .. '/.config/conky/neon-hide.lua')
-local vis, vis_moving, HIDDEN = 1, false, 0.1
+local vis, vis_moving, HIDDEN = 1, false, 0.25
 local focus, pinned = nil, nil             -- name of the hovered / pinned card
 local spr = {}                             -- card -> tween
 local regions, plots = {}, {}
@@ -403,6 +405,7 @@ function conky_mouse(event)
     if vis < 0.5 and event.type ~= 'mouse_leave' then return false end
     local t = event.type
     last_move = T or 0
+    if (t == 'mouse_move' or t == 'mouse_enter') and T_step ~= FAST then T_step = FAST; conky_set_update_interval(FAST) end
     if t == 'mouse_move' or t == 'mouse_enter' then
         mx, my = event.x or -1, event.y or -1
         if not inside_panel then want_since = T or 0 end
@@ -1551,7 +1554,7 @@ function conky_panel()
     cairo_surface_destroy(cs)
 
     -- frame rate follows what is happening
-    local step = (vis_moving or moving or was_moving or (inside_panel and T - last_move < 1.5)) and FAST or IDLE
+    local step = (vis_moving or moving or was_moving or (inside_panel and T - last_move < 1.5)) and FAST or (inside_panel and IDLE or REST)
     if step ~= T_step then
         T_step = step
         conky_set_update_interval(step)
