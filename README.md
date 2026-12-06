@@ -38,8 +38,10 @@ This is one desktop with three wallpapers:
 
 > [!TIP]
 > **A new wallpaper every day:** our improved [Bing Desktop Wallpaper applet](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/bing-wallpaper-gallery/bing-wallpaper%40starcross.dev)
-> keeps earlier days and shows them as a gallery in the panel menu. Rest the pointer on one to preview it live on the desktop, then click to keep it.
-> It also has older/newer buttons, a slideshow and a region setting. It is offered upstream as [linuxmint/cinnamon-spices-applets#9408](https://github.com/linuxmint/cinnamon-spices-applets/pull/9408).
+> keeps earlier days and shows them as a gallery in the panel menu. Point at one and the desktop shows it at once; click to keep it.
+> It also has older/newer buttons, a slideshow (interval and order set in the menu) and a region setting.
+> Source: [hemangjoshi37a/cinnamon-spices-applets](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/bing-wallpaper-gallery) (branch `bing-wallpaper-gallery`),
+> offered upstream as [linuxmint/cinnamon-spices-applets#9408](https://github.com/linuxmint/cinnamon-spices-applets/pull/9408).
 > Neon-Grid recolours everything for each new picture.
 
 <a id="tour"></a>
