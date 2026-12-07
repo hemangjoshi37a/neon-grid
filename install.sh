@@ -46,7 +46,7 @@ cp -r "$HERE/extensions/neon-opacity@hjlabs" "$HOME/.local/share/cinnamon/extens
 cp -r "$HERE/extensions/neon-genie@hjlabs" "$HOME/.local/share/cinnamon/extensions/"
 cp -r "$HERE/extensions/neon-motion@hjlabs" "$HOME/.local/share/cinnamon/extensions/"
 cp -r "$HERE/extensions/neon-notify@hjlabs" "$HOME/.local/share/cinnamon/extensions/"
-chmod +x "$HOME/.config/conky/"*.sh "$HOME/.config/conky/"*.py "$HOME/.config/conky/neon-act" "$HOME/.config/conky/neon-widgets"
+chmod +x "$HOME/.config/conky/"*.sh "$HOME/.config/conky/"*.py "$HOME/.config/conky/neon-act" "$HOME/.config/conky/neon-widgets" "$HOME/.config/conky/neon-screens"
 
 say "Setting up wallpaper colours (neon-palette)"
 cp -r "$HERE/config/neon-grid/neon-palette.py" "$HERE/config/neon-grid/neon-safe" "$HERE/config/neon-grid/new-tab" "$HOME/.config/neon-grid/"
