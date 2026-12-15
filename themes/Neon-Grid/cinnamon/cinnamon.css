@@ -2391,4 +2391,33 @@ StScrollBar {
 .menu .bw-thumb:selected, .popup-menu .bw-thumb:selected { border: 2px solid #00f0ff; }
 .menu .bw-tick, .popup-menu .bw-tick { color: #00f0ff; background-color: #003a40; }
 .menu .bw-minutes:focus, .popup-menu .bw-minutes:focus { border: 1px solid #00f0ff; }
+/* Start menu */
+.menu #appmenu-search-entry { color: #d6f6ff; background-color: rgba(0, 240, 255, 0.07); border: 1px solid rgba(0, 240, 255, 0.35); selection-background-color: #00f0ff; selected-color: #003a40; caret-color: #00f0ff; font-family: inherit; box-shadow: none; }
+.menu #appmenu-search-entry:focus { border: 1px solid #00f0ff; background-color: rgba(0, 240, 255, 0.10); box-shadow: none; }
+.menu #appmenu-search-entry StLabel.hint-text { color: #c3c7d1; }
+.menu .appmenu-search-entry-icon { color: #b8f6ff; }
+.menu .appmenu-category-button-label { font-family: inherit; font-size: 1em; font-weight: normal; }
+.menu .appmenu-category-button-selected .appmenu-category-button-label { font-weight: bold; }
+.menu .appmenu-category-button, .menu .appmenu-sidebar-button, .menu .sm-foot-button, .menu .sm-clear { color: #c3c7d1; }
+.menu .appmenu-category-button:hover, .menu .appmenu-sidebar-button:hover, .menu .sm-foot-button:hover, .menu .sm-clear:hover {
+  color: #ffffff; background-gradient-direction: none; background-color: rgba(0, 240, 255, 0.14); border: 1px solid transparent; }
+.menu .sm-foot-button, .menu .sm-foot-button:hover, .menu .sm-clear, .menu .sm-clear:hover { border: 0px solid transparent; }
+.menu .appmenu-category-button-selected, .menu .appmenu-category-button-selected:hover {
+  color: #b8f6ff; background-gradient-direction: none; background-color: #003a40; border: 1px solid rgba(0, 240, 255, 0.6); }
+.menu .appmenu-application-button-label, .menu .sm-tile-label { color: #d6f6ff; }
+.menu .appmenu-application-button-description { color: #c3c7d1; }
+.menu .appmenu-application-button-selected { background-gradient-direction: none; background-color: rgba(0, 240, 255, 0.16); border: 0px solid transparent; }
+.menu .appmenu-application-button-selected .appmenu-application-button-label { color: #ffffff; }
+.menu .sm-tile:hover, .menu .sm-tile:checked { background-color: rgba(0, 240, 255, 0.14); }
+.menu .sm-clear { color: #b8f6ff; }
+.menu .sm-drop { border: 1px solid #00f0ff; background-color: rgba(0, 240, 255, 0.10); }
+.menu .sm-footer { border-color: rgba(0, 240, 255, 0.16); }
+.menu .appmenu-context-menu { background-color: rgba(0, 240, 255, 0.07); }
+/* the gliding highlight of neon-motion replaces these backgrounds */
+.neon-glide { border-radius: 10px; border: 0px solid transparent; background-gradient-direction: none; background-color: rgba(0, 240, 255, 0.16); }
+.neon-smooth .appmenu-application-button-selected, .neon-smooth .appmenu-category-button:hover, .neon-smooth .appmenu-sidebar-button:hover,
+.neon-smooth .sm-tile:hover, .neon-smooth .sm-foot-button:hover, .neon-smooth .sm-clear:hover { background-color: rgba(0, 0, 0, 0); }
+.menu .sm-user .user-icon, .menu .sm-user .user-icon StIcon { color: #b8f6ff; }
+.menu .appmenu-sidebar-button .appmenu-application-button-label { color: #c3c7d1; }
+.menu .appmenu-sidebar-button:hover .appmenu-application-button-label { color: #ffffff; }
 /* NK-END */

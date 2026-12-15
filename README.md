@@ -81,7 +81,7 @@ Each step starts from the picture the last one ended with.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/menu.webp" alt="Start menu opening, highlight gliding, typing to filter" width="100%"><br><b>Start menu</b><br>Unfurls as glass; the highlight glides; type, and the rows move to their new places.</td>
+<td width="50%" valign="top"><img src="docs/menu.webp" alt="Start menu: search, favourites and recently used apps; a search; a category" width="100%"><br><b>Start menu</b><br>Search first, then your favourites and the apps you used last. Type, and Enter opens the best match. The highlight glides.</td>
 <td width="50%" valign="top"><img src="docs/notify.webp" alt="A notification unfurling and leaving, then the notification panel" width="100%"><br><b>Notifications</b><br>Unfurl, glide away, and can be switched off one app at a time.</td>
 </tr>
 </table>
