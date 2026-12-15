@@ -1980,9 +1980,8 @@ StScrollBar {
   background-color: rgba(8, 10, 20, 0.78);
   color: #d6f6ff;
   font-weight: 600;
-  border-top: 1px solid rgba(0, 240, 255, 0.85);
-  box-shadow: 0 -2px 14px 0 rgba(0, 240, 255, 0.35); }
-.panel-top { border-top: 0; border-bottom: 1px solid rgba(0, 240, 255, 0.85); }
+  border: 0;
+  box-shadow: none; }
 .applet-box { color: #d6f6ff; }
 .applet-box:hover { color: #00f0ff; background-color: rgba(0, 240, 255, 0.12); }
 .applet-box:checked { color: #ff2bd6; background-color: rgba(255, 43, 214, 0.14); }
