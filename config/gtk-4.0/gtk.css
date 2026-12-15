@@ -1,9 +1,9 @@
 /* Neon-Grid: libadwaita apps (Calculator, Text Editor, Files archives, Document Viewer, Scanner ...). neon-palette writes
    the colours above this; names that a newer version does not know are ignored. */
 
-/* the same title bar as every other window: accent line and raised bar with focus, dark and quiet without */
-headerbar { min-height: 36px; background-image: linear-gradient(to bottom, @nk_accent 2px, transparent 2px); }
-headerbar:backdrop { background-image: linear-gradient(to bottom, alpha(@nk_text, 0.22) 1px, transparent 1px); }
+/* the same title bar as every other window: raised bar with focus, dark and quiet without */
+headerbar { min-height: 36px; background-image: none; }
+headerbar:backdrop { background-image: none; }
 dialog headerbar, sheet headerbar, popover headerbar { background-image: none; }
 headerbar .title { color: @nk_text; font-weight: bold; }
 headerbar:backdrop .title { color: @nk_dim; }

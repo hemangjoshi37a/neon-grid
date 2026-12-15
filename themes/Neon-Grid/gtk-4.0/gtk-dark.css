@@ -3865,10 +3865,10 @@ selection, label selection, entry selection, .view text selection, textview text
 
 /* ---- title bars: the window manager (window.ssd) and apps that draw their own (window.csd) share these rules ---- */
 .titlebar:not(headerbar), .titlebar, headerbar {
-  min-height: 36px; padding: 0 0 0 6px; background-color: @nk_raise; background-image: linear-gradient(to bottom, @nk_accent 2px, transparent 2px); color: @nk_text;
+  min-height: 36px; padding: 0 0 0 6px; background-color: @nk_raise; background-image: none; color: @nk_text;
   border-radius: 9px 9px 0 0; border: none; border-bottom: 1px solid alpha(@nk_text, 0.07); box-shadow: none; }
 .titlebar.default-decoration, headerbar.default-decoration { padding: 0; min-height: 34px; }
-.titlebar:backdrop, headerbar:backdrop { background-color: @nk_bg; background-image: linear-gradient(to bottom, alpha(@nk_text, 0.22) 1px, transparent 1px); }
+.titlebar:backdrop, headerbar:backdrop { background-color: @nk_bg; background-image: none; }
 .maximized .titlebar, .fullscreen .titlebar, .tiled .titlebar, .maximized headerbar, .fullscreen headerbar, .tiled headerbar { border-radius: 0; }
 .titlebar .title, headerbar .title { color: @nk_text; font-weight: bold; padding: 0 10px; }
 .titlebar:backdrop .title, headerbar:backdrop .title, .titlebar .title:backdrop, headerbar .title:backdrop { color: @nk_dim; }
@@ -4102,8 +4102,8 @@ tooltip * { color: @nk_text; text-shadow: none; background-color: transparent; }
 
 /* ---- dialogs: one main button, the question in the reading face ---- */
 messagedialog, dialog, messagedialog .dialog-vbox, dialog .dialog-vbox, dialog > box { background-color: @nk_bg; color: @nk_body; }
-messagedialog .titlebar, dialog .titlebar, dialog headerbar, messagedialog headerbar { background-color: @nk_raise; background-image: linear-gradient(to bottom, @nk_accent 2px, transparent 2px); border-bottom: 1px solid alpha(@nk_text, 0.07); box-shadow: none; color: @nk_text; }
-messagedialog .titlebar:backdrop, dialog .titlebar:backdrop, dialog headerbar:backdrop { background-color: @nk_bg; background-image: linear-gradient(to bottom, alpha(@nk_text, 0.22) 1px, transparent 1px); }
+messagedialog .titlebar, dialog .titlebar, dialog headerbar, messagedialog headerbar { background-color: @nk_raise; background-image: none; border-bottom: 1px solid alpha(@nk_text, 0.07); box-shadow: none; color: @nk_text; }
+messagedialog .titlebar:backdrop, dialog .titlebar:backdrop, dialog headerbar:backdrop { background-color: @nk_bg; background-image: none; }
 dialog .titlebar .title, dialog headerbar .title, messagedialog headerbar .title { font-family: inherit; color: @nk_text; }
 messagedialog label.title, messagedialog .message-area label:first-child, messagedialog box.vertical > label:first-child { font-family: inherit; font-size: 1.3em; font-weight: bold; color: @nk_text; }
 messagedialog label { color: @nk_body; }

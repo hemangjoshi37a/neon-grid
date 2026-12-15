@@ -88,7 +88,7 @@ Each step starts from the picture the last one ended with.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/nemo.webp" alt="Nemo with the window frame, toolbar and side bar" width="100%"><br><b>Windows</b><br>One title bar for every program, with plain window buttons. The active window carries the accent line.</td>
+<td width="50%" valign="top"><img src="docs/nemo.webp" alt="Nemo with the window frame, toolbar and side bar" width="100%"><br><b>Windows</b><br>One title bar for every program, with plain window buttons. The active window has the lighter bar.</td>
 <td width="50%" valign="top"><img src="docs/settings.webp" alt="Cinnamon's System Settings" width="100%"><br><b>System apps</b><br>Settings, dialogs and newer GNOME apps use the same buttons, switches and fields.</td>
 </tr>
 </table>
