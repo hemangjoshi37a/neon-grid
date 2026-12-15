@@ -777,8 +777,8 @@ local function worst(t) local m = 1; for _, v in ipairs(t) do if v > m then m = 
 local set_sites            -- defined with the comparison view
 local draw_overview
 do
-local X = {name = 34, sp = 330, spw = 210, cl = 640, cld = 704, im = 800, imd = 866, ctr = 932}
-local DX, DW = 34, 540            -- opened charts: left edge and width
+local X = {name = 16.5, sp = 330, spw = 210, cl = 640, cld = 704, im = 800, imd = 866, ctr = 932}
+local DX, DW = 16.5, 557.5            -- opened charts: left edge and width
 local RX, RW = 606, 378           -- opened lists
 
 -- change of a count against the period before: a triangle, coloured only when it is big enough to matter
@@ -946,12 +946,15 @@ local function draw_summary(cr, d, y1, h1, eA)
     text(cr, fit(cr, say.title, SANS, 20, true, W - 90), 74, y1 + 36, SANS, 20, true, TEXT, 1, 'l')
     text(cr, fit(cr, say.sub, SANS, 13, false, W - 90), 74, y1 + 58, SANS, 13, false, SOFT, 1, 'l')
     -- four numbers, each with what it was before
-    local tw = (W - 32) / 4
+    -- one grid for the whole card: four columns, one left edge, marks 18 px before their text
+    local gap = 24
+    local cw = (W - 33 - 3 * gap) / 4
+    local function colx(i) return 16.5 + (i - 1) * (cw + gap) end
     for i, k in ipairs({{'Clicks', commas(t[1]), t[1], t[5], commas(math.max(0, t[5]))}, {'Views', commas(t[2]), t[2], t[6], commas(math.max(0, t[6]))},
         {'Click rate', string.format('%.2f%%', t[3]), t[3], t[7], string.format('%.2f%%', t[7])}, {'Average place', string.format('%.1f', t[4]), t[4], t[8], string.format('%.1f', t[8])}}) do
-        local tx = 16.5 + (i - 1) * tw
-        text(cr, k[1], tx, y1 + 94, SANS, 12.5, true, SOFT, 1, 'l')
-        text(cr, k[2], tx, y1 + 124, SANS, 27, true, TEXT, 1, 'l')
+        local tx = colx(i)
+        text(cr, k[1], tx, y1 + 96, SANS, 12.5, true, SOFT, 1, 'l')
+        text(cr, k[2], tx, y1 + 127, SANS, 27, true, TEXT, 1, 'l')
         if d.has_prev and k[4] > 0 then
             local diff = k[3] - k[4]
             local p = diff / k[4] * 100
@@ -959,49 +962,47 @@ local function draw_summary(cr, d, y1, h1, eA)
             if i == 3 then words = string.format('%.0f%% %s', math.abs(p), diff > 0 and 'higher' or 'lower')
             elseif i == 4 then good = diff < 0; words = string.format('%.1f %s', math.abs(diff), good and 'higher up' or 'further down') end
             if (i < 4 and math.abs(p) < 0.5) or (i == 4 and math.abs(diff) < 0.05) then
-                text(cr, 'same as before', tx, y1 + 144, SANS, 12.5, false, SOFT, 1, 'l')
+                text(cr, 'same as before', tx, y1 + 149, SANS, 12.5, false, SOFT, 1, 'l')
             else
-                tri(cr, tx + 5, y1 + 139.5, good, good and GREEN or RED)
-                local adv = text(cr, words, tx + 16, y1 + 144, SANS, 12.5, true, TEXT, 1, 'l')
-                text(cr, 'was ' .. k[5], tx + 22 + adv, y1 + 144, SANS, 12.5, false, SOFT, 1, 'l')
+                tri(cr, tx + 5, y1 + 144.5, good, good and GREEN or RED)
+                local adv = text(cr, words, tx + 18, y1 + 149, SANS, 12.5, true, TEXT, 1, 'l')
+                text(cr, 'was ' .. k[5], tx + 24 + adv, y1 + 149, SANS, 12.5, false, SOFT, 1, 'l')
             end
         end
     end
     -- what moved, and where a better title or page would pay off
-    local bw = (W - 32 - 24) / 3
     local function box(i, title, icon, c, note)
-        local x = 16 + (i - 1) * (bw + 12)
-        if i > 1 then cairo_set_line_width(cr, 1); col(cr, WHITE, 0.10); seg(cr, x - 6.5, y1 + 172, x - 6.5, y1 + 300) end
-        if icon then ICON(cr, icon, x + 12, y1 + 172, 14, c, 1) else tri(cr, x + 18, y1 + 179.5, i == 1, c, 5.5) end
-        local adv = text(cr, title, x + 33, y1 + 184, SANS, 13, true, TEXT, 1, 'l')
-        if note then text(cr, note, x + 41 + adv, y1 + 184, SANS, 12, false, SOFT, 1, 'l') end
+        local x = colx(i)
+        if icon then ICON(cr, icon, x - 1, y1 + 179, 14, c, 1) else tri(cr, x + 5, y1 + 186, i == 1, c, 5.5) end
+        local adv = text(cr, title, x + 18, y1 + 191, SANS, 13, true, TEXT, 1, 'l')
+        if note then text(cr, note, x + 26 + adv, y1 + 191, SANS, 12, false, SOFT, 1, 'l') end
         return x
     end
-    local function entry(x, i, name, value, icon, fn)
-        local y = y1 + 194 + (i - 1) * 36
-        local vw = text(cr, value, x + bw - 30, y + 22.5, SANS, 12.5, false, TEXT, 1, 'r')
-        text(cr, fit(cr, name, SANS, 13, true, bw - vw - 54), x + 12, y + 22.5, SANS, 13, true, TEXT, 1, 'l')
-        ICON(cr, icon, x + bw - 24, y + 11, 14, SOFT, 1)
-        region(x + 4, y + 1, bw - 8, 34, fn, 7)
+    local function entry(x, bw, i, name, value, icon, fn)
+        local y = y1 + 201 + (i - 1) * 32
+        local vw = text(cr, value, x + bw - 18, y + 20.5, SANS, 12.5, false, TEXT, 1, 'r')
+        text(cr, fit(cr, name, SANS, 13, true, bw - vw - 26), x, y + 20.5, SANS, 13, true, TEXT, 1, 'l')
+        ICON(cr, icon, x + bw - 13, y + 9, 14, SOFT, 1)
+        region(x - 8, y, bw + 16, 32, fn, 7)
     end
     for k, l in ipairs({say.up, say.down}) do
-        local x = box(k, k == 1 and 'Rising' or 'Falling', nil, k == 1 and GREEN or RED, not d.has_prev and '2nd half against 1st' or nil)
+        local x = box(k, k == 1 and 'Rising' or 'Falling', nil, k == 1 and GREEN or RED, d.has_prev and 'clicks' or 'clicks, 2nd half')
         for i, s in ipairs(l) do
-            entry(x, i, short(s.host), string.format('%s click%s, now %s', signed(s.gc), math.abs(s.gc) == 1 and '' or 's', commas(s.nc)), 'go', function() show_site(s) end)
+            entry(x, cw, i, short(s.host), string.format('%s, now %s', signed(s.gc), commas(s.nc)), 'go', function() show_site(s) end)
         end
-        if #l == 0 then text(cr, k == 1 and 'No site gained clicks worth naming.' or 'No site lost clicks worth naming.', x + 12, y1 + 216, SANS, 12.5, false, SOFT, 1, 'l') end
+        if #l == 0 then text(cr, k == 1 and 'No site gained much.' or 'No site lost much.', x, y1 + 221.5, SANS, 12.5, false, SOFT, 1, 'l') end
     end
     local x = box(3, 'Worth improving', 'star', CYAN, 'seen often, hardly clicked')
     for i = 1, math.min(3, #d.op) do
         local q = d.op[i]
-        entry(x, i, q.q, string.format('%s views, %s click%s', commas(q.i), commas(q.c), q.c == 1 and '' or 's'), 'out', function()
+        entry(x, 2 * cw + gap, i, q.q, string.format('%s views, %s click%s', commas(q.i), commas(q.c), q.c == 1 and '' or 's'), 'out', function()
             open_url(GSC .. enc(domain()) .. '&query=!' .. enc(q.q), 'Opening Search Console…') end)
     end
-    if #d.op == 0 then text(cr, 'Nothing stands out.', x + 12, y1 + 216, SANS, 12.5, false, SOFT, 1, 'l') end
+    if #d.op == 0 then text(cr, 'Nothing stands out.', x, y1 + 221.5, SANS, 12.5, false, SOFT, 1, 'l') end
 
     -- clicks and views: one graph each, sharing the dates
     local hi, hc, hp = d.h_impr, d.h_clicks, d.h_pos
-    local gx, gw = 16.5, mix(W - 33, DW + 16, eA)
+    local gx, gw = 16.5, mix(W - 33, DW, eA)
     local h = (h1 - eA * EA - 408) / 2                        -- taller when the lists below are short
     local cy, vy = y1 + 342, y1 + 342 + h + 32
     local cmax, vmax = math.max(1, maxof(hc) * 1.06), math.max(1, maxof(hi) * 1.06)
@@ -1031,15 +1032,15 @@ local function draw_summary(cr, d, y1, h1, eA)
         end
     end
     for _, k in ipairs({0, 0.25, 0.5, 0.75, 1}) do
-        text(cr, point_date(math.floor((#hi - 1) * k + 0.5)), gx + gw * k, y1 + h1 - 11, SANS, 12, false, SOFT, 1, k == 0 and 'l' or (k == 1 and 'r' or 'c'))
+        text(cr, point_date(math.floor((#hi - 1) * k + 0.5)), gx + gw * k, y1 + h1 - 14, SANS, 12, false, SOFT, 1, k == 0 and 'l' or (k == 1 and 'r' or 'c'))
     end
 end
 
 -- the last line of a list: shows all of it, or the short version again
 local function fold_line(cr, y, label, note, fn, on)
     baseline(cr, 16, y + 2, W - 32)
-    ICON(cr, on and 'up2' or 'open', 32, y + 14, 14, CYAN, 1, 2)
-    local adv = text(cr, label, 54, y + 25.5, SANS, 13, true, TEXT, 1, 'l')
+    ICON(cr, on and 'up2' or 'open', 16, y + 14, 14, CYAN, 1, 2)
+    local adv = text(cr, label, 36, y + 25.5, SANS, 13, true, TEXT, 1, 'l')
     text(cr, fit(cr, note, SANS, 12.5, false, W - 110 - adv), W - 16, y + 25.5, SANS, 12.5, false, SOFT, 1, 'r')
     region(8, y + 5, W - 16, 31, fn, 7)
 end
@@ -1066,7 +1067,7 @@ function draw_overview(cr, d, g)
             row_frame(cr, yy, h, e)
             local by = yy + mix(h / 2 + 4.5, 25, e)
             local size = math.floor(mix(13, 16, e) * 4 + 0.5) / 4
-            text(cr, fit(cr, short(s.host), SANS, size, true, 282), X.name, by, SANS, size, true, TEXT, 1, 'l')
+            text(cr, fit(cr, short(s.host), SANS, size, true, 300), X.name, by, SANS, size, true, TEXT, 1, 'l')
             grow_graph(cr, s, yy, h, e)
             header_numbers(cr, s, by)
             if e > 0.3 then
@@ -1101,7 +1102,7 @@ function draw_overview(cr, d, g)
             row_frame(cr, yy, h, e)
             local by = yy + mix(h / 2 + 4.5, 25, e)
             local size = math.floor(mix(13, 16, e) * 4 + 0.5) / 4
-            text(cr, fit(cr, q.q, SANS, size, e > 0.5, 286), X.name, by, SANS, size, e > 0.5, TEXT, 1, 'l')
+            text(cr, fit(cr, q.q, SANS, size, e > 0.5, 304), X.name, by, SANS, size, e > 0.5, TEXT, 1, 'l')
             grow_graph(cr, q, yy, h, e)
             header_numbers(cr, q, by)
             if e > 0.3 then
