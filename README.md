@@ -43,11 +43,15 @@ This is one desktop with three wallpapers:
 > Source: [hemangjoshi37a/cinnamon-spices-applets](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/bing-wallpaper-gallery/bing-wallpaper%40starcross.dev) (branch `bing-wallpaper-gallery`).
 > Neon-Grid recolours everything for each new picture.
 >
-> **More improved taskbar applets** (kept on our forks):
+> **Nine taskbar menus, redesigned as one family.** Each opens with the answer (is the computer all right, am I online, what is playing), then what is used most; settings always last.
+>
+> <img src="docs/applets.webp" alt="The redesigned menus: monitor, network, calendar, sound, weather, notifications and clipboard history (invented data)" width="100%">
+>
+> They live on our forks, the colours for them in this theme:
 > [Combined Monitor](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/combined-monitor-improvements/combined-monitor%40danipin) (graphs, details menu, far lighter),
 > [GPaste Reloaded](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/gpaste-reloaded-improvements/gpaste-reloaded%40feuerfuchs.eu) (search, pins, image previews),
 > [Weather](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/weather-improvements/weather%40mockturtl) (wind forecast, rain outlook),
-> and [fixes for Cinnamon's own applets](https://github.com/hemangjoshi37a/cinnamon/tree/applet-improvements/applet-improvements): sound, calendar, menu, window list, removable drives and power.
+> and [Cinnamon's own applets](https://github.com/hemangjoshi37a/cinnamon/tree/applet-improvements/applet-improvements): sound, network, calendar, notifications, power and printers (new menus), start menu, window list and removable drives (fixes).
 
 <a id="tour"></a>
 <img src="docs/art/h-journey.svg" alt="From power-on to desktop" width="100%">
