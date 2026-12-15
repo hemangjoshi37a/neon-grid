@@ -3896,3 +3896,113 @@ placessidebar.sidebar row.sidebar-row:selected label, placessidebar.sidebar row.
 .nemo-window grid > paned > separator { background-image: none; background-color: alpha(@nk_text, 0.12); }
 .nemo-window infobar { background-color: @nk_raise; box-shadow: none; border-bottom: 1px solid alpha(@nk_text, 0.12); }
 /* NEON-WINDOWS-END */
+
+/* NEON-DIALOGS-BEGIN: questions asked by programs, the same card as Cinnamon's own (ux/dialogs) */
+/* body and title bar share one tone, so the two read as one card */
+messagedialog, messagedialog.background, messagedialog .dialog-vbox, messagedialog > box, messagedialog .titlebar, messagedialog headerbar { background-color: @nk_raise; background-image: none; }
+messagedialog:backdrop, messagedialog.background:backdrop, messagedialog:backdrop .dialog-vbox, messagedialog:backdrop > box, messagedialog .titlebar:backdrop, messagedialog headerbar:backdrop { background-color: @nk_bg; background-image: none; }
+messagedialog .titlebar, messagedialog headerbar { border-bottom-color: transparent; }
+messagedialog.csd decoration, messagedialog decoration { border-radius: 18px; }
+messagedialog.csd .titlebar { border-radius: 18px 18px 0 0; }
+messagedialog label.title, messagedialog .message-area label:first-child, messagedialog box.vertical > label:first-child { font-size: 1.35em; }
+messagedialog .dialog-action-area, messagedialog buttonbox, messagedialog > box > buttonbox { background-color: transparent; border-top: none; padding: 8px 18px 18px; }
+messagedialog .dialog-action-area > button:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button:nth-child(n),
+messagedialog buttonbox > button:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button:nth-child(n),
+dialog .dialog-action-area > button:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button:nth-child(n),
+dialog buttonbox > button:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button:nth-child(n) {
+  min-height: 24px; padding: 5px 20px; border: 1px solid alpha(@nk_text, 0.28); border-radius: 18px; background-image: none; background-color: transparent; color: @nk_text; font-weight: bold; box-shadow: none; outline: none; }
+messagedialog .dialog-action-area > button:hover:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button:hover:nth-child(n),
+messagedialog buttonbox > button:hover:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button:hover:nth-child(n),
+dialog .dialog-action-area > button:hover:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button:hover:nth-child(n),
+dialog buttonbox > button:hover:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button:hover:nth-child(n) {
+  background-color: alpha(@nk_text, 0.10); border-color: alpha(@nk_text, 0.45); color: #ffffff; }
+messagedialog .dialog-action-area > button.suggested-action:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:nth-child(n),
+messagedialog buttonbox > button.suggested-action:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.suggested-action:nth-child(n),
+dialog .dialog-action-area > button.suggested-action:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:nth-child(n),
+dialog buttonbox > button.suggested-action:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.suggested-action:nth-child(n) {
+  border-color: #006a75; background-color: #006a75; color: #ffffff; }
+messagedialog .dialog-action-area > button.suggested-action:hover:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:hover:nth-child(n),
+messagedialog buttonbox > button.suggested-action:hover:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.suggested-action:hover:nth-child(n),
+dialog .dialog-action-area > button.suggested-action:hover:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:hover:nth-child(n),
+dialog buttonbox > button.suggested-action:hover:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.suggested-action:hover:nth-child(n) {
+  border-color: @nk_hi; background-color: #006a75; color: #ffffff; }
+messagedialog .dialog-action-area > button.destructive-action:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:nth-child(n),
+messagedialog buttonbox > button.destructive-action:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.destructive-action:nth-child(n),
+dialog .dialog-action-area > button.destructive-action:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:nth-child(n),
+dialog buttonbox > button.destructive-action:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.destructive-action:nth-child(n) {
+  border-color: @nk_red; background-color: transparent; color: @nk_red; }
+messagedialog .dialog-action-area > button.destructive-action:hover:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:hover:nth-child(n),
+messagedialog buttonbox > button.destructive-action:hover:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.destructive-action:hover:nth-child(n),
+dialog .dialog-action-area > button.destructive-action:hover:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:hover:nth-child(n),
+dialog buttonbox > button.destructive-action:hover:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.destructive-action:hover:nth-child(n) {
+  background-color: @nk_red_fill; color: #ffffff; }
+messagedialog .dialog-action-area > button:focus:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button:focus:nth-child(n),
+messagedialog buttonbox > button:focus:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button:focus:nth-child(n),
+dialog .dialog-action-area > button:focus:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button:focus:nth-child(n),
+dialog buttonbox > button:focus:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button:focus:nth-child(n) {
+  padding: 4px 19px; border: 2px solid @nk_accent; background-color: alpha(@nk_text, 0.06); color: #ffffff; }
+messagedialog .dialog-action-area > button.suggested-action:focus:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:focus:nth-child(n),
+messagedialog buttonbox > button.suggested-action:focus:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.suggested-action:focus:nth-child(n),
+dialog .dialog-action-area > button.suggested-action:focus:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.suggested-action:focus:nth-child(n),
+dialog buttonbox > button.suggested-action:focus:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.suggested-action:focus:nth-child(n) {
+  border-color: @nk_hi; background-color: #006a75; color: #ffffff; }
+messagedialog .dialog-action-area > button.destructive-action:focus:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:focus:nth-child(n),
+messagedialog buttonbox > button.destructive-action:focus:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button.destructive-action:focus:nth-child(n),
+dialog .dialog-action-area > button.destructive-action:focus:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button.destructive-action:focus:nth-child(n),
+dialog buttonbox > button.destructive-action:focus:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button.destructive-action:focus:nth-child(n) {
+  border-color: #ffd9dd; background-color: @nk_red_fill; color: #ffffff; }
+messagedialog .dialog-action-area > button:active:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button:active:nth-child(n),
+messagedialog buttonbox > button:active:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button:active:nth-child(n),
+dialog .dialog-action-area > button:active:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button:active:nth-child(n),
+dialog buttonbox > button:active:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button:active:nth-child(n) {
+  background-color: alpha(@nk_text, 0.20); }
+messagedialog .dialog-action-area > button:disabled:nth-child(n),
+messagedialog .dialog-action-area.linked:not(.vertical) > button:disabled:nth-child(n),
+messagedialog buttonbox > button:disabled:nth-child(n),
+messagedialog buttonbox.linked:not(.vertical) > button:disabled:nth-child(n),
+dialog .dialog-action-area > button:disabled:nth-child(n),
+dialog .dialog-action-area.linked:not(.vertical) > button:disabled:nth-child(n),
+dialog buttonbox > button:disabled:nth-child(n),
+dialog buttonbox.linked:not(.vertical) > button:disabled:nth-child(n) {
+  border-color: transparent; background-color: alpha(@nk_text, 0.08); color: alpha(@nk_text, 0.42); }
+/* NEON-DIALOGS-END */
