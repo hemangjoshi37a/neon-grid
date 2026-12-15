@@ -2386,4 +2386,9 @@ StScrollBar {
 .menu .wx-alert.nk-bad, .popup-menu .wx-alert.nk-bad { border: 1px solid rgba(255, 122, 122, 0.7); }
 .menu .nk-warn .wx-alert-icon, .popup-menu .nk-warn .wx-alert-icon, .menu .nk-warn .wx-cell-value, .popup-menu .nk-warn .wx-cell-value { color: #ffbe46; }
 .menu .nk-bad .wx-alert-icon, .popup-menu .nk-bad .wx-alert-icon { color: #ff7a7a; }
+.menu .bw-thumb:hover, .popup-menu .bw-thumb:hover { background-color: rgba(0, 240, 255, 0.14); }
+.menu .bw-thumb:focus, .popup-menu .bw-thumb:focus { border: 2px solid rgba(0, 240, 255, 0.6); }
+.menu .bw-thumb:selected, .popup-menu .bw-thumb:selected { border: 2px solid #00f0ff; }
+.menu .bw-tick, .popup-menu .bw-tick { color: #00f0ff; background-color: #003a40; }
+.menu .bw-minutes:focus, .popup-menu .bw-minutes:focus { border: 1px solid #00f0ff; }
 /* NK-END */

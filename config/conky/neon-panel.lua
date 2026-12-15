@@ -1439,7 +1439,7 @@ local function draw_cool(cr, g, e)
         text(cr, commas(rpm) .. ' rpm', cx + r + 12, cy + 19, SANS, 12, false, SOFT, 1, 'l')
     end
     choice(cr, x, y + h - 44, w,         -- always the same distance from the bottom, which never moves
-        {{'Automatic', 'AUTO'}, {'Smart', 'BETTER_AUTO'}, {'Maximum', 'MAX'}}, mode, 'fan')
+        (d.fancap or {})[1] == 'UNSUPPORTED' and {{'Automatic', 'AUTO'}, {'Maximum', 'MAX'}} or {{'Automatic', 'AUTO'}, {'Smart', 'BETTER_AUTO'}, {'Maximum', 'MAX'}}, mode, 'fan')
     local fy = y + h - 57
     if h > 165 then
         text(cr, fit(cr, FAN_SAY[mode] or 'The fan controller does not answer.', SANS, 12.5, false, w), x, fy, SANS, 12.5, false, SOFT, 1, 'l')

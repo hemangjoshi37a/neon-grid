@@ -481,7 +481,7 @@ def main():
     psutil.cpu_percent(None, percpu=True)
     psutil.cpu_percent(None)
     fmax = (num(backend("GET_FAN_MAX_SPEED 1"), 5800), num(backend("GET_FAN_MAX_SPEED 2"), 6100))
-    apps, tick = [], 0
+    apps, tick, fancap = [], 0, ""
     health, health_at = [], -1e9
     keep = {"ctemp": 0.0, "gtemp": 0.0, "fan1": 0.0, "fan2": 0.0, "gpu": 0.0,
             "vused": 0.0, "vtot": 1.0}
@@ -508,6 +508,8 @@ def main():
         fan1 = num(backend("GET_FAN_SPEED 1"))
         fan2 = num(backend("GET_FAN_SPEED 2"))
         mode = backend("GET_FAN_MODE") or "N/A"
+        if not fancap:                        # does the firmware take fan speeds? Without, "Smart" cannot work
+            fancap = backend("GET_FAN_TARGET_SUPPORT") or ""
         kbd = backend("GET_KBD_EFFECT") or "N/A"
 
         if ctemp is None:
@@ -599,6 +601,7 @@ def main():
             row("gpu", keep["gpu"], keep["vused"], keep["vtot"]),
             row("temp", keep["ctemp"], keep["gtemp"]),
             row("fan", keep["fan1"], keep["fan2"], float(fmax[0]), float(fmax[1]), mode),
+            row("fancap", fancap or "-"),
             row("kbd", kbd),
             row("net", down, up, net_now[2]),
             row("disk", *disk),
