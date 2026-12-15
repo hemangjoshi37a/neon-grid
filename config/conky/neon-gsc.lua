@@ -1,6 +1,9 @@
 -- Neon-Grid Search Console board: draws ~/.cache/neon-grid/gsc-<days>.txt (by neon-gsc.py).
--- Two views: OVERVIEW (totals, sites, queries; the hovered row opens up) and COMPARE (one
--- chart per measure sharing the date axis, one line per site).
+-- Two views: Overview (one sentence, what rose and fell, then sites and searches; the hovered row
+-- opens up, "Show all" lengthens a list) and Compare (one chart per measure sharing the date axis,
+-- one line per site). Colour: CYAN = clicks, MAGENTA = views, YELLOW = place; GREEN and RED only for
+-- changes big enough to matter, AMBER for something that needs attention.
+-- Words: views = impressions, click rate = CTR, place = average position (1 is the top).
 --
 -- How it stays smooth: each view is drawn once into a cached surface and only redrawn while
 -- something moves or changes; pointer read-outs are painted on top. The frame rate follows
@@ -19,19 +22,23 @@ local REST = 1                       -- pointer elsewhere: one frame a second (s
 local PAD = 18              -- space between the outer frame and the content
 local RELOAD_S = 20         -- look for new data this often
 local MOVE_S = 0.38         -- seconds for sections to open and close
-local XS, XQ, EA, EQ, SQ = 314, 220, 150, 152, 44   -- opened site / query height, growth of cards
+local Y1, A0, EA = 62, 546, 88              -- summary: top, height, growth when open
+local HEAD, FOLD, BIG = 70, 38, 370         -- list heading, "show all" line, opened row
 local MAX_LINES = 8         -- sites drawn in colour on the comparison charts
 
 local CYAN    = {0.00, 0.94, 1.00}
 local MAGENTA = {1.00, 0.17, 0.84}
 local GREEN   = {0.16, 1.00, 0.64}
 local YELLOW  = {0.98, 0.97, 0.44}
-local RED     = {1.00, 0.47, 0.54}
+local RED     = {1.00, 0.38, 0.33}
 local TEXT    = {0.84, 0.96, 1.00}
 local DIM     = {0.48, 0.53, 0.66}
 local BG      = {0.031, 0.039, 0.078}
 local WHITE   = {1, 1, 1}
-local MONO, DISPLAY = 'JetBrains Mono', 'Orbitron'
+local AMBER   = {1.00, 0.74, 0.20}
+local SOFT    = {0.66, 0.70, 0.80}   -- quiet text: DIM lifted further
+local CARD_TINT = 0.50               -- background colour behind each card, on top of the glass: keeps 4.5:1 on bright wallpapers
+local SANS, MONO, DISPLAY = 'Noto Sans', 'JetBrains Mono', 'Orbitron'
 -- one shared object: conky never frees these, so making one per text draw leaks GiBs a day
 local EXT = cairo_text_extents_t:create()
 
@@ -44,7 +51,7 @@ do  -- the glass lets bright wallpaper through: quiet text is lifted towards the
     local plain = refresh_palette
     refresh_palette = function()
         plain()
-        for i = 1, 3 do DIM[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.45 end
+        for i = 1, 3 do DIM[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.45; SOFT[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.35 end
     end
 end
 refresh_palette()
@@ -192,9 +199,9 @@ local function fit(cr, s, face, size, bold, maxw)
         while lo < hi do
             local m = (lo + hi + 1) // 2
             local cut = n and s:sub(1, (utf8.offset(s, m + 1) or #s + 1) - 1) or s:sub(1, m)
-            if width_of(cr, cut .. '..', face, size, bold) <= maxw then lo = m else hi = m - 1 end
+            if width_of(cr, cut .. '…', face, size, bold) <= maxw then lo = m else hi = m - 1 end
         end
-        out = (n and s:sub(1, (utf8.offset(s, lo + 1) or #s + 1) - 1) or s:sub(1, lo)) .. '..'
+        out = (n and s:sub(1, (utf8.offset(s, lo + 1) or #s + 1) - 1) or s:sub(1, lo)) .. '…'
     end
     fits[k] = out
     return out
@@ -229,39 +236,45 @@ local function dot(cr, x, y, r, c, a)
     cairo_new_path(cr); cairo_arc(cr, x, y, r, 0, 2 * math.pi); col(cr, c, a); cairo_fill(cr)
 end
 
--- section inside the frame; hot = 0..1 how lit up it is
-local function card(cr, x, y, w, h, title, c, right, hot)
-    hot = hot or 0
-    rrect(cr, x, y, w, h, 10)
-    col(cr, hot > 0.5 and c or WHITE, 0.022 + 0.02 * hot); cairo_fill(cr)
-    if hot > 0.02 then
-        for i = 3, 1, -1 do
-            rrect(cr, x, y, w, h, 10)
-            cairo_set_line_width(cr, 1 + i * 2.5); col(cr, c, 0.05 * hot); cairo_stroke(cr)
-        end
-        corners(cr, x - 3, y - 3, w + 6, h + 6, 12, c, hot, 2)
-    end
-    rrect(cr, x, y, w, h, 10)
-    cairo_set_line_width(cr, 1 + 0.4 * hot); col(cr, c, 0.30 + 0.6 * hot); cairo_stroke(cr)
-    cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1)
-    seg(cr, x + 16, y + 17, x + 16, y + 29)
-    text(cr, title, x + 26, y + 28, DISPLAY, 11, true, hot > 0.5 and WHITE or c, 1, 'l')
-    if right then text(cr, right, x + w - 16, y + 28, MONO, 10, false, DIM, 1, 'r') end
-    cairo_set_line_width(cr, 1); col(cr, c, 0.18)
-    seg(cr, x + 16, y + 40, x + w - 16, y + 40)
+-- up or down, drawn so that the direction shows without colour
+local function tri(cr, x, y, up, c, r)
+    r = r or 4.5
+    local k = up and -1 or 1
+    cairo_new_path(cr); cairo_move_to(cr, x - r, y - k * r * 0.7); cairo_line_to(cr, x + r, y - k * r * 0.7)
+    cairo_line_to(cr, x, y + k * r * 0.9); cairo_close_path(cr); col(cr, c, 1); cairo_fill(cr)
 end
 
-local function badge(cr, xr, y, label, value, c)
-    local vw = width_of(cr, value, DISPLAY, 10, true)
-    local lw = width_of(cr, label, DISPLAY, 10, false)
-    local w = lw + vw + 34
-    local x = xr - w
-    rrect(cr, x, y, w, 24, 12)
-    col(cr, c, 0.14); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, c, 0.7); cairo_stroke(cr)
-    text(cr, label, x + 12, y + 16, DISPLAY, 10, false, DIM, 1, 'l')
-    text(cr, value, x + 12 + lw + 10, y + 16, DISPLAY, 10, true, c, 1, 'l')
-    return x - 10
+-- small line pictures, s wide and high
+local ICON
+do
+local PIC = {
+    ok = {{3, 8.5, 6.5, 12, 13, 4.5}}, open = {{4, 6, 8, 10, 12, 6}}, up2 = {{4, 10, 8, 6, 12, 10}}, go = {{6, 4, 10, 8, 6, 12}},
+    out = {{4.5, 11.5, 11.5, 4.5}, {6, 4.5, 11.5, 4.5, 11.5, 10}}, warn = {{8, 1.8, 15, 14, 1, 14, 8, 1.8}, {8, 6.3, 8, 9.6}, {8, 11.8, 8, 11.9}},
+    info = {{8, 7.5, 8, 13}, {8, 3.6, 8, 3.7}},
+    star = {{8, 1.6, 9.9, 6, 14.6, 6.4, 11, 9.5, 12.1, 14.1, 8, 11.6, 3.9, 14.1, 5, 9.5, 1.4, 6.4, 6.1, 6, 8, 1.6}},
+}
+ICON = function(cr, name, x, y, size, c, a, width)
+    cairo_set_line_width(cr, width or 1.6); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND)
+    col(cr, c, a)
+    local k = size / 16
+    for _, p in ipairs(PIC[name]) do
+        cairo_new_path(cr); cairo_move_to(cr, x + p[1] * k, y + p[2] * k)
+        for i = 3, #p, 2 do cairo_line_to(cr, x + p[i] * k, y + p[i + 1] * k) end
+        cairo_stroke(cr)
+    end
+end
+end
+
+-- a section with its dark backing (text stays readable on any wallpaper); hot = 0..1 how lit up it is
+local function card(cr, x, y, w, h, title, note, hot, right)
+    rrect(cr, x, y, w, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
+    if hot > 0.02 then rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, 5); col(cr, CYAN, 0.12 * hot); cairo_stroke(cr) end
+    rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, 1 + 0.4 * hot)
+    col(cr, hot > 0.02 and CYAN or WHITE, 0.13 + 0.7 * hot); cairo_stroke(cr)
+    if not title then return end
+    local adv = text(cr, title, x + 15.5, y + 28, SANS, 15, true, TEXT, 1, 'l')
+    if note then text(cr, note, x + 26 + adv, y + 28, SANS, 12.5, false, SOFT, 1, 'l') end
+    if right then text(cr, right, x + w - 15.5, y + 28, SANS, 12.5, false, SOFT, 1, 'r') end
 end
 
 local function line(cr, x, y, w, h, s, hi, c, fill, width)
@@ -276,20 +289,16 @@ local function line(cr, x, y, w, h, s, hi, c, fill, width)
         for i = 1, n do cairo_line_to(cr, px(i), py(s[i])) end
         cairo_line_to(cr, px(n), y + h); cairo_close_path(cr)
         local g = cairo_pattern_create_linear(0, y, 0, y + h)
-        cairo_pattern_add_color_stop_rgba(g, 0, c[1], c[2], c[3], 0.30 * GA)
+        cairo_pattern_add_color_stop_rgba(g, 0, c[1], c[2], c[3], 0.22 * GA)
         cairo_pattern_add_color_stop_rgba(g, 1, c[1], c[2], c[3], 0.0)
         cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g)
     end
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND)
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND)
-    for pass = 1, 2 do
-        cairo_new_path(cr)
-        cairo_move_to(cr, px(1), py(s[1]))
-        for i = 2, n do cairo_line_to(cr, px(i), py(s[i])) end
-        cairo_set_line_width(cr, pass == 1 and width + 3.5 or width)
-        col(cr, c, pass == 1 and 0.15 or 1)
-        cairo_stroke(cr)
-    end
+    cairo_new_path(cr)
+    cairo_move_to(cr, px(1), py(s[1]))
+    for i = 2, n do cairo_line_to(cr, px(i), py(s[i])) end
+    cairo_set_line_width(cr, width); col(cr, c, 1); cairo_stroke(cr)
 end
 
 -- daily counts as thin columns centred on the same x positions as line()
@@ -338,32 +347,18 @@ end
 -- small label box; kept inside x0..x1
 local function tooltip(cr, parts, cx, y, x0, x1, c)
     local total = 14
-    for _, p in ipairs(parts) do total = total + width_of(cr, p[1], MONO, 10, true) end
+    for _, p in ipairs(parts) do total = total + width_of(cr, p[1], SANS, 12, true) end
     local lx = math.max(x0, math.min(x1 - total, cx - total / 2))
-    rrect(cr, lx, y, total, 20, 5); col(cr, BG, 0.96); cairo_fill_preserve(cr)
+    rrect(cr, lx, y, total, 24, 6); col(cr, BG, 0.96); cairo_fill_preserve(cr)
     cairo_set_line_width(cr, 1); col(cr, c, 0.9); cairo_stroke(cr)
     local tx = lx + 7
-    for _, p in ipairs(parts) do tx = tx + text(cr, p[1], tx, y + 14, MONO, 10, true, p[2], 1, 'l') end
+    for _, p in ipairs(parts) do tx = tx + text(cr, p[1], tx, y + 16.5, SANS, 12, true, p[2], 1, 'l') end
 end
 
 local function commas(v)
     local s = string.format('%d', math.floor(v + 0.5))
     local out = s:reverse():gsub('(%d%d%d)', '%1,'):reverse()
     return (out:gsub('^,', ''))
-end
-
--- returns label, colour for a change from prev to cur
-local function delta(cur, prev)
-    if prev < 0 then return '', DIM end      -- no complete previous period
-    if prev <= 0 then
-        if cur > 0 then return 'new', CYAN end
-        return '', DIM
-    end
-    local p = (cur - prev) / prev * 100
-    if math.abs(p) < 0.5 then return '0%', DIM end
-    local s = math.abs(p) > 999 and '>999%' or string.format('%d%%', math.floor(math.abs(p) + 0.5))
-    if p > 0 then return '+' .. s, GREEN end
-    return '-' .. s, RED
 end
 
 local function maxof(t) local m = 0; for _, v in ipairs(t) do if v > m then m = v end end; return m end
@@ -390,7 +385,6 @@ end
 local function short_url(u) return (u:gsub('^([%w%-]*)%.?' .. esc(domain()), function(p)
     return p == '' and domain() or p end)) end
 
-local function delta_ok() return data and data.has_prev end
 local DETAIL = {ap = 1, ac = 1, ad = 1, sq = 1, sp = 1, sc = 1, sd = 1, qp = 1, qc = 1, qd = 1}
 local function load_data(days)
     local f = io.open(CACHE .. 'gsc-' .. days .. '.txt', 'r')
@@ -446,7 +440,7 @@ local function load_data(days)
             for _, s in ipairs(l) do s.impr, s.clicks, s.posd = weeks(s.impr, s.clicks, s.posd) end
         end
     end
-    d.per = d.step == 7 and 'WEEK' or 'DAY'
+    d.per = d.step == 7 and 'week' or 'day'
     -- growth: against the previous period, or second half against first half when there is none
     for _, s in ipairs(d.site) do
         if d.has_prev then s.gi, s.gc, s.oi, s.oc = s.i - s.pi, s.c - s.pc, s.pi, s.pc; s.ni, s.nc = s.i, s.c
@@ -477,7 +471,7 @@ local function point_date(i) return os.date(data.step == 7 and '%b %Y' or '%d %b
 local function long_date(i)
     if data.step == 1 then return os.date('%a %d %b', day_time(data.meta[1], i)) end
     local a = day_time(data.meta[1], at_day(i))
-    return os.date('%d %b', a) .. ' - ' .. os.date('%d %b %Y', a + 6 * 86400)
+    return os.date('%d %b', a) .. ' to ' .. os.date('%d %b %Y', a + 6 * 86400)
 end
 
 -- ===== state =====
@@ -487,107 +481,134 @@ local vis, vis_moving, HIDDEN = 1, false, 0.25
 local focus, pinned = nil, nil                    -- {k = 'A'|'S'|'Q', i = n}
 local panel = 0                                   -- hovered comparison chart
 local sprA, sprS, sprQ, sprP = {}, {}, {}, {}
+local toast, toast_at, toast_tw, press = nil, 0, {}, nil   -- a short message; the thing just clicked flashes
 local regions, plots = {{}, {}}, {{}, {}}         -- clickable areas / charts per view
 local cur = 1                                     -- view being drawn (index into the two above)
 local W, H = 1000, 1508
 local GAP = 12
-local want_since, shown_panel = nil, 0
+local want_since
 
 local range_i, range_pos, fade = 1, {x = 1, goal = 1}, {x = 1, goal = 1}
-local cmp = {avg = false, scale = 'REAL', sel = {}, slot = {}, alpha = {}, rev = 0,
+local cmp = {avg = false, scale = 'Numbers', sel = {}, slot = {}, alpha = {}, rev = 0,
     morph = {x = 1, goal = 1}, key = nil, hover = nil}
 
 local function region(x, y, w, h, fn, r, c)
     regions[cur][#regions[cur] + 1] = {x = x, y = y, w = w, h = h, fn = fn, r = r or 6, c = c or CYAN}
 end
-local function button(cr, label, x, y, w, on, c, fn)
-    rrect(cr, x, y, w, 22, 11)
-    col(cr, c, on and 0.85 or 0.10); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, c, on and 1 or 0.45); cairo_stroke(cr)
-    text(cr, label, x + w / 2, y + 15, DISPLAY, 8.5, true, on and BG or TEXT, 1, 'c')
-    if GA > 0.9 then region(x, y, w, 22, fn, 11, c) end
+local function button(cr, label, x, y, w, on, fn, h)
+    h = h or 28
+    rrect(cr, x, y, w, h, 8)
+    col(cr, CYAN, on and 0.28 or 0.12); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, on and 1.4 or 1); col(cr, CYAN, on and 1 or 0.4); cairo_stroke(cr)
+    text(cr, label, x + w / 2, y + h / 2 + 4.5, SANS, 12.5, true, on and WHITE or TEXT, 1, 'c')
+    if GA > 0.9 then region(x, y, w, h, fn, 8) end
 end
+local function bwidth(cr, label) return width_of(cr, label, SANS, 12.5, true) + 24 end
 
-local function open_url(u)
+local function open_url(u, say)
     if u:match("^https://[%w%.%-_/%%%?=&:!+~]+$") then
         os.execute("xdg-open '" .. u .. "' >/dev/null 2>&1 &")
+        toast, toast_at = say, os.time()
     end
 end
 local function enc(s) return (s:gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end)) end
 local GSC = 'https://search.google.com/search-console/performance/search-analytics?resource_id=sc-domain%3A'
 
 -- ===== overview layout =====
--- The opened row takes a fixed height and the others share the rest, so the pointer is always
--- still inside the row it opened and nothing flickers.
-local function n_rows()
-    local base = H - (52 + 290 + GAP) - GAP - (76 + math.min(#data.query, 20) * 26) - 1 - 76
-    return math.min(#data.site, math.max(1, math.floor(base / 28))), math.min(#data.query, 20)
+-- The summary is fixed to the top; below it the sites and the searches share the rest. The opened row
+-- takes BIG, every other row of both lists the same smaller height, so the pointer is always still
+-- inside the row it opened and nothing flickers. "Show all" lengthens one list and shortens the other.
+local more, hold = nil, false                     -- 'S' or 'Q'; hold: the summary stays closed after a click in it
+local sprM = {S = {}, Q = {}}
+local function live_sites()
+    local o = {}
+    for _, s in ipairs(data.site) do if s.i > 0 then o[#o + 1] = s end end
+    return o
+end
+local function counts()                           -- rows shown: sites, searches (short / all sites / all searches)
+    local s, q = #live_sites(), math.min(#data.query, 20)
+    s = math.min(s, 24)
+    local s0 = math.min(s, 12 + math.max(0, 11 - q))
+    return s0, math.min(q, 11), s, math.min(q, 5), math.min(s, 6), q
 end
 
-local function layout(eA, eS, eQ)
-    local nS, nQ = n_rows()
-    local sS, sQ = 0, 0
-    for i = 1, nS do sS = sS + (eS[i] or 0) end
-    for i = 1, nQ do sQ = sQ + (eQ[i] or 0) end
-    local g = {nS = nS, nQ = nQ, y1 = 52, h1 = 290 + eA * EA, sS = sS, sQ = sQ}
-    g.y2 = g.y1 + g.h1 + GAP
-    local areaQ = nQ * 26 + sQ * EQ - sS * SQ
-    g.hq = 76 + areaQ
-    g.y3 = H - 1 - g.hq
-    local room = g.y3 - GAP - g.y2 - 76
-    local areaS = math.min(room, nS * 33 + sS * (XS - 33))
-    g.h2 = 76 + areaS
-    if areaS < room - 1 then g.y3 = g.y2 + g.h2 + GAP end
-    local function rows(n, e, sum, big, area, top)
-        local base = n > sum and (area - sum * big) / (n - sum) or 0
+local function layout(eA, eS, eQ, mS, mQ)
+    local s0, q0, s1, q1, s2, q2 = counts()
+    local g = {nS = s1, nQ = q2, cS = s0, y1 = Y1, wS = {}, wQ = {}, sS = 0, sQ = 0}
+    local sum = 0
+    for i = 1, s1 do
+        local w = i <= s0 and 1 or 0
+        w = w + mS * ((i <= s1 and 1 or 0) - w) + mQ * ((i <= s2 and 1 or 0) - w)
+        g.wS[i] = clamp(w, 0, 1); sum = sum + g.wS[i]; g.sS = g.sS + (eS[i] or 0)
+    end
+    for i = 1, q2 do
+        local w = i <= q0 and 1 or 0
+        w = w + mS * ((i <= q1 and 1 or 0) - w) + mQ * ((i <= q2 and 1 or 0) - w)
+        g.wQ[i] = clamp(w, 0, 1); sum = sum + g.wQ[i]; g.sQ = g.sQ + (eQ[i] or 0)
+    end
+    g.foldS = (#data.site > s0) and FOLD or 0
+    g.foldQ = q2 > q0 and FOLD or 0
+    local fixed = Y1 + 2 * GAP + 2 * HEAD + g.foldS + g.foldQ + 8 + 1
+    local short = (s0 + q0)                       -- few rows: they do not stretch, the graphs get the room
+    local least = math.max(short * 44, BIG + (short - 1) * 26, 88)
+    local room = math.min(H - fixed - A0, least)
+    g.h1 = math.min(H - fixed - room, 800)
+    room = room - eA * EA
+    g.h1 = g.h1 + eA * EA
+    local open = clamp(g.sS + g.sQ, 0, 1)
+    local h = math.min(44, room / math.max(sum, 1))
+    local small = math.min(h, (room - BIG) / math.max(sum - 1, 1))
+    h = mix(h, small, open)
+    local function rows(n, w, e, top)
         local ys, hs, y = {}, {}, top
         for i = 1, n do
-            local h = base + (e[i] or 0) * (big - base)
-            ys[i], hs[i] = y, h
-            y = y + h
+            ys[i], hs[i] = y, w[i] * (h + (e[i] or 0) * (BIG - small))
+            y = y + hs[i]
         end
-        return ys, hs
+        return ys, hs, y
     end
-    g.sy, g.sh = rows(nS, eS, sS, XS, areaS, g.y2 + 70)
-    g.qy, g.qh = rows(nQ, eQ, sQ, XQ, areaQ, g.y3 + 68)
+    local y
+    g.y2 = g.y1 + g.h1 + GAP
+    g.sy, g.sh, y = rows(s1, g.wS, eS, g.y2 + HEAD)
+    if s1 == 0 then y = y + 44 end
+    g.h2 = y + 4 + g.foldS - g.y2
+    g.y3 = g.y2 + g.h2 + GAP
+    g.qy, g.qh, y = rows(q2, g.wQ, eQ, g.y3 + HEAD)
+    if q2 == 0 then y = y + 44 end
+    g.hq = y + 4 + g.foldQ - g.y3
     return g
 end
 
 local function layout_for(f)
     local eS, eQ = {}, {}
     if f and f.k == 'S' then eS[f.i] = 1 elseif f and f.k == 'Q' then eQ[f.i] = 1 end
-    return layout(f and f.k == 'A' and 1 or 0, eS, eQ)
+    return layout(f and f.k == 'A' and 1 or 0, eS, eQ, more == 'S' and 1 or 0, more == 'Q' and 1 or 0)
 end
 
 local function item_at(g, x, y)
     if x < 0 or x > W then return nil end
     if y >= g.y1 and y <= g.y1 + g.h1 then return {k = 'A', i = 1} end
-    for i = 1, g.nS do if y >= g.sy[i] and y < g.sy[i] + g.sh[i] then return {k = 'S', i = i} end end
-    for i = 1, g.nQ do if y >= g.qy[i] and y < g.qy[i] + g.qh[i] then return {k = 'Q', i = i} end end
+    for i = 1, g.nS do if g.wS[i] > 0 and y >= g.sy[i] and y < g.sy[i] + g.sh[i] then return {k = 'S', i = i} end end
+    for i = 1, g.nQ do if g.wQ[i] > 0 and y >= g.qy[i] and y < g.qy[i] + g.qh[i] then return {k = 'Q', i = i} end end
 end
 local function same(a, b) return (a == nil and b == nil) or (a and b and a.k == b.k and a.i == b.i) end
 
 -- ===== comparison layout =====
-local PANELS = {'IMPRESSIONS', 'CLICKS', 'CLICK-THROUGH RATE', 'POSITION IN RESULTS'}
-local function live_sites()
-    local o = {}
-    for _, s in ipairs(data.site) do if s.i > 0 then o[#o + 1] = s end end
-    return o
-end
+local PANELS = {'Views', 'Clicks', 'Click rate', 'Place in the results'}
 local function cmp_layout(e)
     local rows = math.ceil(#live_sites() / 5)
-    local g = {ty = 52, th = 84 + rows * 27 + 8}
-    g.ih = 112
+    local g = {ty = Y1, th = 92 + rows * 34 + 6}
+    g.ih = 118
     g.iy = H - 1 - g.ih
     local top = g.ty + g.th + GAP
-    local area = g.iy - GAP - top - 3 * 8
+    local area = g.iy - GAP - top - 3 * 10
     local sum = e[1] + e[2] + e[3] + e[4]
     g.py, g.ph = {}, {}
     local y = top
     for i = 1, 4 do
         g.ph[i] = area / 4 * (1 + e[i] * 0.6 - (sum - e[i]) * 0.2)
         g.py[i] = y
-        y = y + g.ph[i] + 8
+        y = y + g.ph[i] + 10
     end
     return g
 end
@@ -600,17 +621,24 @@ local function retarget()
         local g = cmp_layout(e)
         local hit = 0
         for i = 1, 4 do
-            if my >= g.py[i] and my < g.py[i] + g.ph[i] + 8 and mx >= 0 then hit = i end
+            if my >= g.py[i] and my < g.py[i] + g.ph[i] + 10 and mx >= 0 then hit = i end
         end
         panel = hit
         return
     end
     local f = focus
+    local hit = item_at(layout_for(f or pinned), mx, my)
+    if hold then
+        if hit and hit.k == 'A' then return end
+        hold = false
+    end
+    if hit == nil then return end                 -- on a heading or a "show all" line: nothing moves away
+    if f == nil and pinned and same(hit, pinned) then focus = {k = hit.k, i = hit.i}; return end
+    f = hit
     for _ = 1, 4 do
-        local hit = item_at(layout_for(f), mx, my)
-        if same(hit, f) then break end
+        hit = item_at(layout_for(f), mx, my)
+        if hit == nil or same(hit, f) then break end
         f = hit
-        if hit == nil then break end
     end
     if not same(f, focus) then focus = f end
 end
@@ -629,17 +657,23 @@ function conky_gsc_mouse(event)
         if data and T and want_since and T - want_since > 0.09 then retarget() end
     elseif t == 'mouse_leave' then
         mx, my = -1, -1
-        inside_board, focus, panel = false, nil, 0
-        cmp.hover = nil
+        inside_board, focus, panel, hold = false, nil, 0, false
+        if cmp.hover then cmp.hover = nil; dirty = true end
     elseif t == 'button_down' and data and not OTHER_BUTTON[tostring(event.button)] then
         mx, my = (event.x or -1) - PAD, (event.y or -1) - PAD
         local list = regions[view.want + 1]
         for i = #list, 1, -1 do
             local r = list[i]
-            if inside(r.x, r.y, r.w, r.h) then r.fn(); dirty = true; return true end
+            if inside(r.x, r.y, r.w, r.h) then
+                press = {x = r.x, y = r.y, w = r.w, h = r.h, r = r.r, t = 0}
+                r.fn(); dirty = true; return true
+            end
         end
         if view.want == 0 and focus then   -- click keeps a section open after the pointer leaves
-            if same(focus, pinned) then pinned = nil else pinned = {k = focus.k, i = focus.i} end
+            if same(focus, pinned) then pinned = nil else
+                local s = focus.k == 'S' and data.site[focus.i] or data.query[focus.i]
+                pinned = {k = focus.k, i = focus.i, id = focus.k ~= 'A' and (s.host or s.q) or nil}
+            end
             dirty = true
         end
         return true
@@ -648,45 +682,42 @@ function conky_gsc_mouse(event)
 end
 
 -- ===== small building blocks =====
-local function share_rows(cr, x, y, w, title, rows, n, c, step)
-    text(cr, title, x, y, DISPLAY, 8, true, DIM, 1, 'l')
+local function share_rows(cr, x, y, w, title, rows, n, step)
+    text(cr, title, x, y, SANS, 12, true, SOFT, 1, 'l')
     local top = 0
     for i = 1, math.min(n, #rows) do top = math.max(top, rows[i].share) end
     for i = 1, math.min(n, #rows) do
-        local r, yy = rows[i], y + 5 + i * step
-        text(cr, fit(cr, r.label, MONO, 10, false, 76), x, yy, MONO, 10, false, TEXT, 1, 'l')
-        local bx, bw = x + 82, w - 82 - 38
-        rrect(cr, bx, yy - 6, bw, 5, 2.5); col(cr, c, 0.13); cairo_fill(cr)
-        rrect(cr, bx, yy - 6, math.max(5, bw * r.share / math.max(top, 1)), 5, 2.5); col(cr, c, 1); cairo_fill(cr)
-        text(cr, string.format('%.0f%%', r.share), x + w, yy, MONO, 10, false, TEXT, 1, 'r')
+        local r, yy = rows[i], y + 2 + i * step
+        text(cr, fit(cr, r.label, SANS, 12, false, 78), x, yy, SANS, 12, false, TEXT, 1, 'l')
+        local bx, bw = x + 84, w - 84 - 38
+        rrect(cr, bx, yy - 7, bw, 5, 2.5); col(cr, MAGENTA, 0.2); cairo_fill(cr)
+        rrect(cr, bx, yy - 7, math.max(5, bw * r.share / math.max(top, 1)), 5, 2.5); col(cr, MAGENTA, 1); cairo_fill(cr)
+        text(cr, string.format('%.0f%%', r.share), x + w, yy, SANS, 12, false, TEXT, 1, 'r')
     end
-    if #rows == 0 then text(cr, 'not itemised by Google', x, y + 5 + step, MONO, 9, false, DIM, 1, 'l') end
+    if #rows == 0 then text(cr, 'Google gives no detail', x, y + 2 + step, SANS, 12, false, SOFT, 1, 'l') end
 end
 
-local function list_rows(cr, x, y, w, title, rows, n, c, step, label)
-    text(cr, title, x, y, DISPLAY, 8, true, DIM, 1, 'l')
-    text(cr, 'CLICKS', x + w - 96, y, DISPLAY, 8, true, DIM, 1, 'r')
-    text(cr, 'IMPR', x + w - 40, y, DISPLAY, 8, true, DIM, 1, 'r')
-    text(cr, 'POS', x + w, y, DISPLAY, 8, true, DIM, 1, 'r')
-    local top = 0.001
-    for i = 1, math.min(n, #rows) do top = math.max(top, rows[i].i) end
+local function list_rows(cr, x, y, w, title, rows, n, step, label)
+    text(cr, title, x, y, SANS, 12, true, SOFT, 1, 'l')
+    text(cr, 'Clicks', x + w - 98, y, SANS, 12, true, SOFT, 1, 'r')
+    text(cr, 'Views', x + w - 46, y, SANS, 12, true, SOFT, 1, 'r')
+    text(cr, 'Place', x + w, y, SANS, 12, true, SOFT, 1, 'r')
     for i = 1, math.min(n, #rows) do
-        local r, yy = rows[i], y + 5 + i * step
-        rrect(cr, x - 5, yy - 11, 8 + (w - 148) * r.i / top, 15, 4); col(cr, c, 0.16); cairo_fill(cr)
-        text(cr, fit(cr, label and label(r.label) or r.label, MONO, 10, false, w - 150), x, yy, MONO, 10, false, TEXT, 1, 'l')
-        text(cr, commas(r.c), x + w - 96, yy, MONO, 10, true, r.c > 0 and TEXT or DIM, 1, 'r')
-        text(cr, commas(r.i), x + w - 40, yy, MONO, 10, false, TEXT, 1, 'r')
-        text(cr, string.format('%.1f', r.pos), x + w, yy, MONO, 10, false, DIM, 1, 'r')
+        local r, yy = rows[i], y + 2 + i * step
+        text(cr, fit(cr, label and label(r.label) or r.label, SANS, 12, false, w - 148), x, yy, SANS, 12, false, TEXT, 1, 'l')
+        text(cr, commas(r.c), x + w - 98, yy, SANS, 12, true, r.c > 0 and TEXT or SOFT, 1, 'r')
+        text(cr, commas(r.i), x + w - 46, yy, SANS, 12, false, TEXT, 1, 'r')
+        text(cr, string.format('%.1f', r.pos), x + w, yy, SANS, 12, false, TEXT, 1, 'r')
     end
-    if #rows == 0 then text(cr, 'none itemised by Google', x, y + 5 + step, MONO, 9, false, DIM, 1, 'l') end
+    if #rows == 0 then text(cr, 'Google gives no detail for this one', x, y + 2 + step, SANS, 12, false, SOFT, 1, 'l') end
 end
 
 local function strip_title(cr, x, y, w, label, note, c)
-    rrect(cr, x, y - 7, 8, 8, 2); col(cr, c, 1); cairo_fill(cr)
-    text(cr, label, x + 14, y, DISPLAY, 8, true, DIM, 1, 'l')
-    text(cr, note, x + w, y, MONO, 9, false, DIM, 1, 'r')
+    cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1); seg(cr, x + 1, y - 4, x + 11, y - 4)
+    text(cr, label, x + 18, y, SANS, 12, true, TEXT, 1, 'l')
+    text(cr, note, x + w, y, SANS, 12, false, SOFT, 1, 'r')
 end
-local function baseline(cr, x, y, w) cairo_set_line_width(cr, 1); col(cr, DIM, 0.25); seg(cr, x, y, x + w, y) end
+local function baseline(cr, x, y, w) cairo_set_line_width(cr, 1); col(cr, WHITE, 0.22); seg(cr, x, y, x + w, y) end
 
 -- registers a chart group for the crosshair
 local function plot(p) if GA > 0.9 then plots[cur][#plots[cur] + 1] = p end end
@@ -695,257 +726,357 @@ local function sum(t) local s = 0; for _, v in ipairs(t) do s = s + v end; retur
 local function worst(t) local m = 1; for _, v in ipairs(t) do if v > m then m = v end end; return m end
 
 -- ===== overview =====
-local X = {name = 34, sp = 318, spw = 232, cl = 650, cld = 712, im = 812, imd = 874, ctr = 936}
+local set_sites            -- defined with the comparison view
+local draw_overview
+do
+local X = {name = 34, sp = 330, spw = 210, cl = 640, cld = 704, im = 800, imd = 866, ctr = 932}
 local DX, DW = 34, 540            -- opened charts: left edge and width
 local RX, RW = 606, 378           -- opened lists
+
+-- change of a count against the period before: a triangle, coloured only when it is big enough to matter
+local function change(cr, now, before, xr, y, least)
+    if before < 0 or (before == 0 and now == 0) then return end
+    local new = before == 0
+    local p = new and 0 or (now - before) / before * 100
+    if not new and math.abs(p) < 0.5 then text(cr, 'same', xr, y, SANS, 12, false, SOFT, 1, 'r'); return end
+    local s = new and 'new' or (math.abs(p) > 999 and '>999%' or string.format('%d%%', math.floor(math.abs(p) + 0.5)))
+    local matters = math.abs(now - before) >= least and (new or math.abs(p) >= 15)
+    local up = now > before
+    local adv = text(cr, s, xr, y, SANS, 12, false, matters and TEXT or SOFT, 1, 'r')
+    tri(cr, xr - adv - 8, y - 4.5, up, matters and (up and GREEN or RED) or SOFT)
+end
 
 local function header_numbers(cr, s, by)
     X.pos = W - 16
     local live = s.i > 0
-    text(cr, commas(s.c), X.cl, by, MONO, 11, true, s.c > 0 and CYAN or DIM, 1, 'r')
-    local dl, dc = delta(s.c, s.pc)
-    text(cr, dl, X.cld, by, MONO, 9, false, dc, 1, 'r')
-    text(cr, commas(s.i), X.im, by, MONO, 11, true, live and TEXT or DIM, 1, 'r')
-    dl, dc = delta(s.i, s.pi)
-    text(cr, dl, X.imd, by, MONO, 9, false, dc, 1, 'r')
-    local ctr = s.ctr or (s.i > 0 and 100 * s.c / s.i or 0)
-    text(cr, live and string.format('%.1f%%', ctr) or '-', X.ctr, by, MONO, 11, false,
-        live and TEXT or DIM, 1, 'r')
-    text(cr, live and string.format('%.1f', s.pos) or '-', X.pos, by, MONO, 11, false,
-        live and YELLOW or DIM, 1, 'r')
+    text(cr, commas(s.c), X.cl, by, SANS, 13, true, s.c > 0 and TEXT or SOFT, 1, 'r')
+    change(cr, s.c, s.pc, X.cld, by, 5)
+    text(cr, commas(s.i), X.im, by, SANS, 13, false, live and TEXT or SOFT, 1, 'r')
+    change(cr, s.i, s.pi, X.imd, by, 50)
+    local ctr = s.ctr or (live and 100 * s.c / s.i or 0)
+    text(cr, live and string.format('%.1f%%', ctr) or '–', X.ctr, by, SANS, 13, false, live and TEXT or SOFT, 1, 'r')
+    text(cr, live and string.format('%.1f', s.pos) or '–', X.pos, by, SANS, 13, false, live and TEXT or SOFT, 1, 'r')
 end
-
-local set_sites            -- defined with the comparison view
 
 -- frame of an opened row
-local function row_frame(cr, y, h, e, c, odd, pin)
-    if e > 0.01 then
-        rrect(cr, 8.5, y + 1, W - 17, h - 2, 8); col(cr, c, 0.035 + 0.045 * e); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1 + 0.3 * e); col(cr, c, 0.75 * e); cairo_stroke(cr)
-        corners(cr, 7, y - 0.5, W - 14, h + 1, 10, c, e, 2)
-        if pin then
-            local bx = c == GREEN and 446 or 514
-            rrect(cr, bx, y + (c == GREEN and 4 or 7), 66, 22, 11); col(cr, c, 0.85 * e); cairo_fill(cr)
-            text(cr, 'PINNED', bx + 33, y + (c == GREEN and 19 or 22), DISPLAY, 8.5, true, BG, e, 'c')
-        end
-    elseif odd then
-        rrect(cr, 8.5, y, W - 17, h, 6); col(cr, CYAN, 0.035); cairo_fill(cr)
-    end
+local function row_frame(cr, y, h, e)
+    if e <= 0.01 then return end
+    rrect(cr, 8.5, y + 1, W - 17, h - 2, 9); col(cr, CYAN, 0.10 * e); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, 1.4); col(cr, CYAN, 0.85 * e); cairo_stroke(cr)
 end
 
--- charts and lists of an opened site or query. rects given as offsets from y
-local function opened(cr, d, s, y, e, kind, id)
+-- charts and lists of an opened site or query
+local function opened(cr, d, s, y, e, kind, id, pin)
     local a = smooth((e - 0.35) / 0.6)
     if a <= 0 then return end
     local old = GA
     GA = GA * a
     local n = #s.impr
-    local big = kind == 'S'
-    local ch = big and {158, 48} or {140, 44}
-    strip_title(cr, DX, y + ch[1] - 8, DW, 'CLICKS / ' .. d.per, 'peak ' .. commas(maxof(s.clicks)), CYAN)
-    columns(cr, DX, y + ch[1], DW, ch[2], s.clicks, math.max(1, maxof(s.clicks)), CYAN)
-    baseline(cr, DX, y + ch[1] + ch[2], DW)
-    local bottom = ch[1] + ch[2]
-    if big then
-        local pmax = worst(s.posd)
-        strip_title(cr, DX, y + 226, DW, 'POSITION (higher is better)', string.format('worst %.0f', pmax), YELLOW)
-        posline(cr, DX, y + 234, DW, 44, s.posd, pmax, YELLOW)
-        baseline(cr, DX, y + 280, DW)
-        bottom = 280
-    end
+    local site = kind == 'S'
+    local full = site and s.host or (fit(cr, s.q, SANS, 16, true, 286) ~= s.q and s.q) or nil       -- a cut search, in full
+    local adv = full and text(cr, fit(cr, full, SANS, 12, false, 350), DX, y + 45, SANS, 12, false, SOFT, 1, 'l') + 14 or 0
+    if pin then ICON(cr, 'ok', DX + adv, y + 35, 12, CYAN, 1, 2); adv = adv + 18 end
+    text(cr, pin and 'kept open, click to close' or 'click to keep open', DX + adv, y + 45, SANS, 12, false, SOFT, 1, 'l')
+    strip_title(cr, DX, y + 72, DW, 'Clicks per ' .. d.per, 'most: ' .. commas(maxof(s.clicks)), CYAN)
+    columns(cr, DX, y + 80, DW, 52, s.clicks, math.max(1, maxof(s.clicks)), CYAN)
+    baseline(cr, DX - 5, y + 132, DW + 10)
+    local pmax = worst(s.posd)
+    strip_title(cr, DX, y + 258, DW, 'Place in the results, 1 is the top', string.format('lowest: %.0f', pmax), YELLOW)
+    posline(cr, DX, y + 268, DW, 54, s.posd, pmax, YELLOW)
+    baseline(cr, DX, y + 324, DW)
     for _, k in ipairs({0, 0.25, 0.5, 0.75, 1}) do
         local i = math.floor((n - 1) * k + 0.5)
-        text(cr, point_date(i), DX + DW * k, y + bottom + 14, MONO, 9, false, DIM, 1,
-            k == 0 and 'l' or (k == 1 and 'r' or 'c'))
+        text(cr, point_date(i), DX + DW * k, y + 343, SANS, 12, false, SOFT, 1, k == 0 and 'l' or (k == 1 and 'r' or 'c'))
     end
-    if big then
-        list_rows(cr, RX, y + 48, RW, 'TOP SEARCHES', det('sq', id), 5, MAGENTA, 17)
-        list_rows(cr, RX, y + 160, RW, 'TOP PAGES', det('sp', id), 4, CYAN, 17)
-        share_rows(cr, RX, y + 252, 180, 'COUNTRIES (share of views)', det('sc', id), 3, GREEN, 14)
-        share_rows(cr, RX + 198, y + 252, 180, 'DEVICES', det('sd', id), 3, GREEN, 14)
-        button(cr, 'OPEN SITE', 330, y + 7, 84, false, MAGENTA, function()
-            if s.host:match('^[%w%.%-]+$') then open_url('https://' .. s.host .. '/') end end)
-        button(cr, 'COMPARE', 422, y + 7, 84, false, CYAN, function()
+    if site then
+        list_rows(cr, RX, y + 72, RW, 'Searched for', det('sq', id), 5, 18)
+        list_rows(cr, RX, y + 196, RW, 'Pages found', det('sp', id), 4, 18)
+        share_rows(cr, RX, y + 302, 180, 'Countries', det('sc', id), 3, 18)
+        share_rows(cr, RX + 198, y + 302, 180, 'Devices', det('sd', id), 3, 18)
+        local w1, w2 = bwidth(cr, 'Open site'), bwidth(cr, 'Compare')
+        button(cr, 'Open site', X.sp, y + 6, w1, false, function()
+            if s.host:match('^[%w%.%-]+$') then open_url('https://' .. s.host .. '/', 'Opening ' .. s.host .. '…') end end)
+        button(cr, 'Compare', X.sp + w1 + 8, y + 6, w2, false, function()
             set_sites({s.host}, true); view.want = 1 end)
     else
-        list_rows(cr, RX, y + 48, RW, 'PAGES SHOWN', det('qp', id), 3, GREEN, 16, short_url)
-        share_rows(cr, RX, y + 122, 180, 'COUNTRIES (share)', det('qc', id), 4, GREEN, 14)
-        share_rows(cr, RX + 198, y + 122, 180, 'DEVICES', det('qd', id), 3, GREEN, 14)
-        local px = s.ppos > 0 and string.format('%.1f', s.ppos) or '-'
-        text(cr, d.has_prev and string.format('previous %d days: %s clicks, %s views, position %s', d.days,
-            commas(s.pc), commas(s.pi), px) or 'no complete previous period', RX, y + 206, MONO, 9, false, DIM, 1, 'l')
-        button(cr, 'SEARCH CONSOLE', 322, y + 4, 116, false, GREEN, function()
-            open_url(GSC .. enc(domain()) .. '&query=!' .. enc(s.q)) end)
+        list_rows(cr, RX, y + 72, RW, 'Pages shown for it', det('qp', id), 4, 18, short_url)
+        share_rows(cr, RX, y + 172, 180, 'Countries', det('qc', id), 4, 18)
+        share_rows(cr, RX + 198, y + 172, 180, 'Devices', det('qd', id), 3, 18)
+        if d.has_prev then
+            text(cr, string.format('The %d days before', d.days), RX, y + 282, SANS, 12, true, SOFT, 1, 'l')
+            text(cr, string.format('%s clicks, %s views, place %s', commas(s.pc), commas(s.pi), s.ppos > 0 and string.format('%.1f', s.ppos) or '–'),
+                RX, y + 302, SANS, 12, false, TEXT, 1, 'l')
+        end
+        button(cr, 'Open in Search Console', X.sp + 14, y + 6, bwidth(cr, 'Open in Search Console'), false, function()
+            open_url(GSC .. enc(domain()) .. '&query=!' .. enc(s.q), 'Opening Search Console…') end)
     end
     if e > 0.98 then
-        local strips = {
-            {s.impr, big and y + 52 or y + 48, big and 82 or 70, math.max(1, maxof(s.impr) * 1.08), big and MAGENTA or GREEN},
-            {s.clicks, y + ch[1], ch[2], math.max(1, maxof(s.clicks)), CYAN}}
-        if big then strips[3] = {s.posd, y + 234, 44, worst(s.posd), YELLOW, true} end
-        plot({x = DX, y = y + 40, w = DW, h = bottom - 34, n = n, t0 = d.meta[1], strips = strips,
-            impr = s.impr, clicks = s.clicks, pos = s.posd, c = big and MAGENTA or GREEN, ty = y + (big and 31 or 28)})
+        plot({x = DX, y = y + 60, w = DW, h = 266, n = n, t0 = d.meta[1],
+            strips = {{s.clicks, y + 80, 52, math.max(1, maxof(s.clicks)), CYAN},
+                {s.impr, y + 166, 62, math.max(1, maxof(s.impr) * 1.08), MAGENTA}, {s.posd, y + 268, 54, worst(s.posd), YELLOW, true}},
+            impr = s.impr, clicks = s.clicks, pos = s.posd, ty = y + 136})
     end
     GA = old
 end
 
 -- the small graph of a row, growing into the opened chart
-local function grow_graph(cr, s, y, h, e, x0, w0, c, yo, ho)
-    local p = 6 * math.min(1, h / 31)
-    local gx, gw = mix(x0, DX, e), mix(w0, DW, e)
-    local gy, gh = mix(y + p, y + yo, e), mix(math.min(h, 31) - 2 * p, ho, e)
+local function grow_graph(cr, s, y, h, e)
+    local p = 7 * math.min(1, h / 36)
+    local gx, gw = mix(X.sp, DX, e), mix(X.spw, DW, e)
+    local gy, gh = mix(y + (h - math.min(h, 36)) / 2 * (1 - e) + p, y + 166, e), mix(math.min(h, 36) - 2 * p, 62, e)
     local top = maxof(s.impr) * mix(1, 1.08, e)
     if e > 0.3 then
         local old = GA; GA = GA * smooth((e - 0.3) / 0.6)
-        cairo_set_line_width(cr, 1)
-        for k = 0, 3 do col(cr, DIM, k == 3 and 0.25 or 0.12); seg(cr, gx, gy + gh * k / 3, gx + gw, gy + gh * k / 3) end
-        strip_title(cr, gx, gy - 6, gw, 'IMPRESSIONS / ' .. data.per, string.format('peak %s   average %s',
-            commas(maxof(s.impr)), commas(sum(s.impr) / math.max(1, #s.impr))), c)
+        baseline(cr, gx, gy + gh, gw)
+        strip_title(cr, gx, gy - 8, gw, 'Views per ' .. data.per, string.format('most: %s, average: %s',
+            commas(maxof(s.impr)), commas(sum(s.impr) / math.max(1, #s.impr))), MAGENTA)
         GA = old
     end
-    line(cr, gx, gy, gw, gh, s.impr, top, c, true, mix(1.3, 2, e))
+    line(cr, gx, gy, gw, gh, s.impr, top, MAGENTA, e > 0.01, mix(1.4, 1.8, e))
 end
 
-local function draw_overview(cr, d, g)
-    -- ----- totals -----
-    local eA = sprA.x or 0
-    local y1, h1 = g.y1, g.h1
-    card(cr, 0.5, y1, W - 1, h1, 'ALL SITES', CYAN, d.has_prev and 'change vs previous ' .. d.days .. ' days' or 'Google keeps no full previous year to compare with', eA)
+local function signed(v) return (v < 0 and '-' or '+') .. commas(math.abs(v)) end
+
+-- is it going well? one sentence, one explanation, and what moved most
+local function summary(d)
+    if d.say then return d.say end
     local t = d.tot
-    local cl, cc = delta(t[1], t[5])
-    local il, ic = delta(t[2], t[6])
-    local rl, rc = delta(t[3], t[7])
-    local pd = t[4] - t[8]                        -- position: lower is better
-    local tiles = {
-        {'CLICKS', commas(t[1]), CYAN, cl, cc},
-        {'IMPRESSIONS', commas(t[2]), MAGENTA, il, ic},
-        {'CLICK-THROUGH', string.format('%.2f%%', t[3]), GREEN, rl, rc},
-        {'AVG POSITION', string.format('%.1f', t[4]), YELLOW,
-            not d.has_prev and '' or (math.abs(pd) < 0.05 and '0.0' or string.format('%+.1f', pd)),
-            math.abs(pd) < 0.05 and DIM or (pd < 0 and GREEN or RED)},
-    }
-    local tw = (W - 32) / 4
-    for i, tl in ipairs(tiles) do
-        local tx = 16.5 + (i - 1) * tw
-        text(cr, tl[1], tx, y1 + 64, DISPLAY, 9, true, DIM, 1, 'l')
-        local adv = text(cr, tl[2], tx, y1 + 102, DISPLAY, 27, true, tl[3], 1, 'l')
-        text(cr, tl[4], tx + adv + 10, y1 + 102, MONO, 11, true, tl[5], 1, 'l')
+    local o = {up = {}, down = {}}
+    for i, s in ipairs(d.site) do s.index = i end
+    local l = {}
+    for _, s in ipairs(d.site) do if s.gc ~= 0 then l[#l + 1] = s end end
+    table.sort(l, function(a, b) if a.gc ~= b.gc then return a.gc > b.gc end return a.i > b.i end)
+    for i = 1, 3 do
+        if l[i] and l[i].gc >= 2.5 then o.up[#o.up + 1] = l[i] end
+        local e = l[#l + 1 - i]
+        if e and e.gc <= -2.5 then o.down[#o.down + 1] = e end
     end
+    local now, before, than = t[1], t[5], string.format('than in the %d days before', d.days)
+    if not d.has_prev then
+        local half = #d.h_clicks // 2
+        now, before = 0, 0
+        for i, v in ipairs(d.h_clicks) do if i <= half then before = before + v elseif i > #d.h_clicks - half then now = now + v end end
+        than = string.format('in the second half of these %d days than in the first', d.days)
+    end
+    local p = before > 0 and (now - before) / before * 100 or (now > 0 and 100 or 0)
+    local main
+    if t[2] <= 0 then
+        o.title, o.sub, o.icon = 'Nothing yet: no site was shown in Google', 'New sites need some weeks before they appear in the results.', 'info'
+    elseif math.max(now, before) < 10 then
+        o.title, o.icon = string.format('Quiet so far: %s click%s', commas(t[1]), t[1] == 1 and '' or 's'), 'info'
+    elseif p >= 8 then o.title, o.icon, main = string.format('Going well: %.0f%% more clicks %s', p, than), 'ok', o.up[1]
+    elseif p <= -8 then o.title, o.icon, main = string.format('Going down: %.0f%% fewer clicks %s', -p, than), 'warn', o.down[1]
+    else o.title, o.icon = d.has_prev and string.format('Steady: about as many clicks as in the %d days before', d.days) or 'Steady: clicks stayed about the same', 'ok' end
+    if not o.sub then
+        local parts = {}
+        if main and math.abs(main.gc) >= 0.3 * math.abs(now - before) then
+            parts[1] = string.format('%s made the biggest difference (%s clicks).', short(main.host), signed(main.gc))
+        end
+        if d.has_prev and t[6] > 0 and t[8] > 0 then
+            local v, q = (t[2] - t[6]) / t[6] * 100, t[4] - t[8]
+            local seen = math.abs(v) < 5 and 'Shown about as often as before' or string.format('Shown %.0f%% %s often than before', math.abs(v), v > 0 and 'more' or 'less')
+            local where = math.abs(q) < 0.5 and 'in about the same place' or (q > 0 and 'in lower places' or 'in higher places')
+            parts[#parts + 1] = seen .. (((v > 0) == (q > 0)) and math.abs(q) >= 0.5 and math.abs(v) >= 5 and ', but ' or ', ') .. where .. '.'
+        elseif not d.has_prev then parts[#parts + 1] = 'Google keeps no full year before that to compare with.' end
+        o.sub = table.concat(parts, ' ')
+    end
+    d.say = o
+    return o
+end
+
+-- opens a site's row from the summary; the summary itself stays closed until the pointer has left it
+local function show_site(s)
+    local closed = counts()
+    if s.index > closed and more ~= 'S' then more = 'S' end
+    pinned, focus, hold = {k = 'S', i = s.index, id = s.host}, nil, true
+end
+
+local function draw_summary(cr, d, y1, h1, eA)
+    local t, say = d.tot, summary(d)
+    card(cr, 0.5, y1, W - 1, h1, nil, nil, eA)
+    local sc = say.icon == 'warn' and AMBER or CYAN
+    dot(cr, 38, y1 + 39, 21, sc, 0.20); ICON(cr, say.icon, 27, y1 + (say.icon == 'warn' and 27 or 28), 22, sc, 1, 2.2)
+    text(cr, fit(cr, say.title, SANS, 20, true, W - 90), 74, y1 + 36, SANS, 20, true, TEXT, 1, 'l')
+    text(cr, fit(cr, say.sub, SANS, 13, false, W - 90), 74, y1 + 58, SANS, 13, false, SOFT, 1, 'l')
+    -- four numbers, each with what it was before
+    local tw = (W - 32) / 4
+    for i, k in ipairs({{'Clicks', commas(t[1]), t[1], t[5], commas(math.max(0, t[5]))}, {'Views', commas(t[2]), t[2], t[6], commas(math.max(0, t[6]))},
+        {'Click rate', string.format('%.2f%%', t[3]), t[3], t[7], string.format('%.2f%%', t[7])}, {'Average place', string.format('%.1f', t[4]), t[4], t[8], string.format('%.1f', t[8])}}) do
+        local tx = 16.5 + (i - 1) * tw
+        text(cr, k[1], tx, y1 + 94, SANS, 12.5, true, SOFT, 1, 'l')
+        text(cr, k[2], tx, y1 + 124, SANS, 27, true, TEXT, 1, 'l')
+        if d.has_prev and k[4] > 0 then
+            local diff = k[3] - k[4]
+            local p = diff / k[4] * 100
+            local good, words = diff > 0, string.format('%.0f%% %s', math.abs(p), diff > 0 and 'more' or 'less')
+            if i == 3 then words = string.format('%.0f%% %s', math.abs(p), diff > 0 and 'higher' or 'lower')
+            elseif i == 4 then good = diff < 0; words = string.format('%.1f %s', math.abs(diff), good and 'higher up' or 'further down') end
+            if (i < 4 and math.abs(p) < 0.5) or (i == 4 and math.abs(diff) < 0.05) then
+                text(cr, 'same as before', tx, y1 + 144, SANS, 12.5, false, SOFT, 1, 'l')
+            else
+                tri(cr, tx + 5, y1 + 139.5, good, good and GREEN or RED)
+                local adv = text(cr, words, tx + 16, y1 + 144, SANS, 12.5, true, TEXT, 1, 'l')
+                text(cr, 'was ' .. k[5], tx + 22 + adv, y1 + 144, SANS, 12.5, false, SOFT, 1, 'l')
+            end
+        end
+    end
+    -- what moved, and where a better title or page would pay off
+    local bw = (W - 32 - 24) / 3
+    local function box(i, title, icon, c, note)
+        local x = 16 + (i - 1) * (bw + 12)
+        rrect(cr, x, y1 + 162, bw, 146, 9); col(cr, WHITE, 0.045); cairo_fill(cr)
+        if icon then ICON(cr, icon, x + 12, y1 + 172, 14, c, 1) else tri(cr, x + 18, y1 + 179.5, i == 1, c, 5.5) end
+        local adv = text(cr, title, x + 33, y1 + 184, SANS, 13, true, TEXT, 1, 'l')
+        if note then text(cr, note, x + 41 + adv, y1 + 184, SANS, 12, false, SOFT, 1, 'l') end
+        return x
+    end
+    local function entry(x, i, name, value, icon, fn)
+        local y = y1 + 194 + (i - 1) * 36
+        local vw = text(cr, value, x + bw - 30, y + 22.5, SANS, 12.5, false, TEXT, 1, 'r')
+        text(cr, fit(cr, name, SANS, 13, true, bw - vw - 54), x + 12, y + 22.5, SANS, 13, true, TEXT, 1, 'l')
+        ICON(cr, icon, x + bw - 24, y + 11, 14, SOFT, 1)
+        region(x + 4, y + 1, bw - 8, 34, fn, 7)
+    end
+    for k, l in ipairs({say.up, say.down}) do
+        local x = box(k, k == 1 and 'Rising' or 'Falling', nil, k == 1 and GREEN or RED, not d.has_prev and '2nd half against 1st' or nil)
+        for i, s in ipairs(l) do
+            entry(x, i, short(s.host), string.format('%s click%s, now %s', signed(s.gc), math.abs(s.gc) == 1 and '' or 's', commas(s.nc)), 'go', function() show_site(s) end)
+        end
+        if #l == 0 then text(cr, k == 1 and 'No site gained clicks worth naming.' or 'No site lost clicks worth naming.', x + 12, y1 + 216, SANS, 12.5, false, SOFT, 1, 'l') end
+    end
+    local x = box(3, 'Worth improving', 'star', CYAN, 'seen often, hardly clicked')
+    for i = 1, math.min(3, #d.op) do
+        local q = d.op[i]
+        entry(x, i, q.q, string.format('%s views, %s click%s', commas(q.i), commas(q.c), q.c == 1 and '' or 's'), 'out', function()
+            open_url(GSC .. enc(domain()) .. '&query=!' .. enc(q.q), 'Opening Search Console…') end)
+    end
+    if #d.op == 0 then text(cr, 'Nothing stands out.', x + 12, y1 + 216, SANS, 12.5, false, SOFT, 1, 'l') end
+
+    -- clicks and views: one graph each, sharing the dates
     local hi, hc, hp = d.h_impr, d.h_clicks, d.h_pos
     local gx, gw = 16.5, mix(W - 33, DW + 16, eA)
-    local iy, ih = y1 + mix(132, 146, eA), mix(128, 100, eA)
-    local cy, chh = y1 + mix(132, 278, eA), mix(128, 60, eA)
-    cairo_set_line_width(cr, 1)
-    for i = 0, 3 do col(cr, DIM, 0.14); seg(cr, gx, iy + ih * i / 3, gx + gw, iy + ih * i / 3) end
-    local imax, cmax = maxof(hi) * 1.1, maxof(hc) * 1.1
-    line(cr, gx, iy, gw, ih, hi, imax, MAGENTA, true, 1.8)
-    line(cr, gx, cy, gw, chh, hc, cmax, CYAN, eA > 0.5, 1.8)
+    local h = (h1 - eA * EA - 408) / 2                        -- taller when the lists below are short
+    local cy, vy = y1 + 342, y1 + 342 + h + 32
+    local cmax, vmax = math.max(1, maxof(hc) * 1.06), math.max(1, maxof(hi) * 1.06)
+    local function best(t) local k = 1; for i, v in ipairs(t) do if v > t[k] then k = i end end return k - 1 end
+    strip_title(cr, gx, cy - 9, gw, 'Clicks per ' .. d.per, string.format('most: %s, %s', commas(maxof(hc)), long_date(best(hc))), CYAN)
+    strip_title(cr, gx, vy - 9, gw, 'Views per ' .. d.per, string.format('most: %s, %s', commas(maxof(hi)), long_date(best(hi))), MAGENTA)
+    for _, g in ipairs({{cy, hc, cmax, CYAN}, {vy, hi, vmax, MAGENTA}}) do
+        cairo_set_line_width(cr, 1); col(cr, WHITE, 0.07); seg(cr, gx, g[1], gx + gw, g[1]); seg(cr, gx, g[1] + h / 2, gx + gw, g[1] + h / 2)
+        line(cr, gx, g[1], gw, h, g[2], g[3], g[4], true, 2)
+        baseline(cr, gx, g[1] + h, gw)
+    end
     local fin = smooth((eA - 0.35) / 0.6)
-    local ly = y1 + h1 - 10
+    local py = vy + h + 34
     if fin > 0 then
         GA = fin
-        strip_title(cr, gx, iy - 7, gw, 'IMPRESSIONS / ' .. d.per, 'peak ' .. commas(maxof(hi)), MAGENTA)
-        strip_title(cr, gx, cy - 8, gw, 'CLICKS / ' .. d.per, 'peak ' .. commas(maxof(hc)), CYAN)
-        baseline(cr, gx, cy + chh, gw)
         local pmax = worst(hp)
-        strip_title(cr, gx, y1 + 360, gw, 'POSITION (higher is better)', string.format('worst %.1f', pmax), YELLOW)
-        posline(cr, gx, y1 + 368, gw, 44, hp, pmax, YELLOW)
-        baseline(cr, gx, y1 + 414, gw)
-        list_rows(cr, RX, y1 + 138, RW, 'TOP PAGES', det('ap', 'all'), 6, MAGENTA, 18, short_url)
-        share_rows(cr, RX, y1 + 278, 180, 'COUNTRIES (share of views)', det('ac', 'all'), 6, GREEN, 18)
-        share_rows(cr, RX + 198, y1 + 278, 180, 'DEVICES', det('ad', 'all'), 3, GREEN, 18)
+        strip_title(cr, gx, py - 9, gw, 'Average place, 1 is the top', string.format('lowest: %.1f', pmax), YELLOW)
+        posline(cr, gx, py, gw, 56, hp, pmax, YELLOW)
+        baseline(cr, gx, py + 60, gw)
+        list_rows(cr, RX, y1 + 333, RW, 'Pages found most', det('ap', 'all'), 6, 19, short_url)
+        share_rows(cr, RX, y1 + 475, 180, 'Countries', det('ac', 'all'), 6, 19)
+        share_rows(cr, RX + 198, y1 + 475, 180, 'Devices', det('ad', 'all'), 3, 19)
         GA = 1
         if eA > 0.98 then
-            plot({x = gx, y = y1 + 126, w = gw, h = 290, n = #hi, t0 = d.meta[1], impr = hi, clicks = hc,
-                pos = hp, c = CYAN, ty = y1 + 116, strips = {{hi, iy, ih, imax, MAGENTA}, {hc, cy, chh, cmax, CYAN},
-                {hp, y1 + 368, 44, pmax, YELLOW, true}}})
+            plot({x = gx, y = cy - 4, w = gw, h = py + 64 - cy, n = #hi, t0 = d.meta[1], impr = hi, clicks = hc, pos = hp, ty = cy + h + 2,
+                strips = {{hc, cy, h, cmax, CYAN}, {hi, vy, h, vmax, MAGENTA}, {hp, py, 56, pmax, YELLOW, true}}})
         end
     end
-    text(cr, nice_date(d.meta[1]), gx, ly, MONO, 9, false, DIM, 1, 'l')
-    text(cr, nice_date(d.meta[2]), gx + gw, ly, MONO, 9, false, DIM, 1, 'r')
-    if eA < 0.6 then
-        GA = 1 - smooth(eA / 0.6)
-        local lx = W / 2 - 150
-        rrect(cr, lx - 13, ly - 7, 8, 8, 2); col(cr, MAGENTA, 1); cairo_fill(cr)
-        lx = lx + text(cr, string.format('impressions (peak %s/%s)', commas(maxof(hi)), d.per:lower()), lx, ly, MONO, 9, false, DIM, 1, 'l') + 30
-        rrect(cr, lx - 13, ly - 7, 8, 8, 2); col(cr, CYAN, 1); cairo_fill(cr)
-        text(cr, string.format('clicks (peak %s/%s)', commas(maxof(hc)), d.per:lower()), lx, ly, MONO, 9, false, DIM, 1, 'l')
-        GA = 1
+    for _, k in ipairs({0, 0.25, 0.5, 0.75, 1}) do
+        text(cr, point_date(math.floor((#hi - 1) * k + 0.5)), gx + gw * k, y1 + h1 - 11, SANS, 12, false, SOFT, 1, k == 0 and 'l' or (k == 1 and 'r' or 'c'))
     end
+end
 
-    -- ----- sites -----
+-- the last line of a list: shows all of it, or the short version again
+local function fold_line(cr, y, label, note, fn, on)
+    baseline(cr, 16, y + 2, W - 32)
+    ICON(cr, on and 'up2' or 'open', 32, y + 14, 14, CYAN, 1, 2)
+    local adv = text(cr, label, 54, y + 25.5, SANS, 13, true, TEXT, 1, 'l')
+    text(cr, fit(cr, note, SANS, 12.5, false, W - 110 - adv), W - 16, y + 25.5, SANS, 12.5, false, SOFT, 1, 'r')
+    region(8, y + 5, W - 16, 31, fn, 7)
+end
+
+function draw_overview(cr, d, g)
+    draw_summary(cr, d, g.y1, g.h1, sprA.x or 0)
     X.pos = W - 16
-    local y2 = g.y2
-    card(cr, 0.5, y2, W - 1, g.h2, 'SITES', MAGENTA,
-        string.format('%d sites, sorted by impressions', #d.site), clamp(g.sS, 0, 1) * 0.6)
-    local hy = y2 + 60
-    text(cr, 'SITE', X.name, hy, DISPLAY, 8, true, DIM, 1, 'l')
-    text(cr, 'IMPRESSIONS / ' .. d.per, X.sp, hy, DISPLAY, 8, true, DIM, 1 - clamp(g.sS, 0, 1), 'l')
-    for _, k in ipairs({{'CLICKS', X.cl}, {'IMPR', X.im}, {'CTR', X.ctr}, {'POS', X.pos}}) do
-        text(cr, k[1], k[2], hy, DISPLAY, 8, true, DIM, 1, 'r')
+    local function heads(y, first)
+        text(cr, first, X.name, y, SANS, 12, true, SOFT, 1, 'l')
+        for _, k in ipairs({{'Clicks', X.cl}, {'Views', X.im}, {'Click rate', X.ctr}, {'Place', X.pos}}) do text(cr, k[1], k[2], y, SANS, 12, true, SOFT, 1, 'r') end
     end
+    -- ----- sites -----
+    local y2, live = g.y2, #live_sites()
+    local none = #d.site - live
+    card(cr, 0.5, y2, W - 1, g.h2, 'Sites', 'of ' .. domain() .. ', most seen first', 0, 'point at a row for more')
+    heads(y2 + 56, 'Site')
+    text(cr, 'Views per ' .. d.per, X.sp, y2 + 56, SANS, 12, true, SOFT, 1 - clamp(g.sS, 0, 1), 'l')
     for r = 1, g.nS do
         local s, yy, h = d.site[r], g.sy[r], g.sh[r]
-        local e = sprS[r] and sprS[r].x or 0
-        local live = s.i > 0
-        row_frame(cr, yy, h, e, MAGENTA, r % 2 == 0, pinned and pinned.k == 'S' and pinned.i == r)
-        local by = yy + mix(math.min(h, 31) / 2 + 4, 23, e)
-        dot(cr, 22, by - 4, 3 + e, live and (s.c > 0 and GREEN or YELLOW) or DIM, live and 1 or 0.5)
-        local sub = s.host:gsub('%.?' .. esc(domain()) .. '$', '')
-        local ncol = e > 0.4 and WHITE or (live and TEXT or DIM)
-        local size = e > 0.001 and mix(11, 15, e) or 11
-        size = math.floor(size * 4 + 0.5) / 4
-        if sub == '' then
-            text(cr, domain(), X.name, by, MONO, size, true, ncol, 1, 'l')
-        else
-            local adv = text(cr, sub, X.name, by, MONO, size, true, ncol, 1, 'l')
-            text(cr, '.' .. domain(), X.name + adv, by, MONO, size, false, DIM, 0.75 + 0.25 * e, 'l')
-        end
-        if live or e > 0.01 then grow_graph(cr, s, yy, h, e, X.sp, X.spw, MAGENTA, 52, 82)
-        else baseline(cr, X.sp, yy + h - 7, X.spw) end
-        header_numbers(cr, s, by)
-        if e > 0.3 then
-            cairo_save(cr); cairo_rectangle(cr, 0, yy, W, h); cairo_clip(cr)
-            opened(cr, d, s, yy, e, 'S', s.host)
-            cairo_restore(cr)
-        end
-    end
-
-    -- ----- top queries -----
-    local y3 = g.y3
-    card(cr, 0.5, y3, W - 1, g.hq, 'TOP SEARCH QUERIES', GREEN, 'by clicks', clamp(g.sQ, 0, 1) * 0.6)
-    hy = y3 + 60
-    text(cr, 'QUERY', 34, hy, DISPLAY, 8, true, DIM, 1, 'l')
-    for _, k in ipairs({{'CLICKS', X.cl}, {'IMPR', X.im}, {'CTR', X.ctr}, {'POS', X.pos}}) do
-        text(cr, k[1], k[2], hy, DISPLAY, 8, true, DIM, 1, 'r')
-    end
-    local qmax = 0.0001
-    for r = 1, g.nQ do qmax = math.max(qmax, d.query[r].c) end
-    for r = 1, g.nQ do
-        local q, yy, h = d.query[r], g.qy[r], g.qh[r]
-        local e = sprQ[r] and sprQ[r].x or 0
-        row_frame(cr, yy, h, e, GREEN, r % 2 == 0, pinned and pinned.k == 'Q' and pinned.i == r)
-        local by = yy + mix(math.min(h, 26) / 2 + 4, 20, e)
-        text(cr, tostring(r), 16.5, by, DISPLAY, 8, true, GREEN, 0.7, 'l')
-        local size = math.floor(mix(11, 14, e) * 4 + 0.5) / 4
-        text(cr, fit(cr, q.q, MONO, size, e > 0.5, 280), 34, by, MONO, size, e > 0.5, e > 0.4 and WHITE or TEXT, 1, 'l')
-        if e < 0.95 then
-            local old = GA; GA = GA * (1 - e)
-            local bx = mix(450, DX, 0)
-            rrect(cr, bx, by - 8, 130, 5, 2.5); col(cr, GREEN, 0.13); cairo_fill(cr)
-            rrect(cr, bx, by - 8, math.max(5, 130 * q.c / qmax), 5, 2.5); col(cr, GREEN, 1); cairo_fill(cr)
+        local w = g.wS[r]
+        if w > 0.02 and h > 3 then
+            local e = sprS[r] and sprS[r].x or 0
+            local old = GA; GA = GA * smooth(w)
+            row_frame(cr, yy, h, e)
+            local by = yy + mix(h / 2 + 4.5, 25, e)
+            local size = math.floor(mix(13, 16, e) * 4 + 0.5) / 4
+            text(cr, fit(cr, short(s.host), SANS, size, true, 282), X.name, by, SANS, size, true, TEXT, 1, 'l')
+            grow_graph(cr, s, yy, h, e)
+            header_numbers(cr, s, by)
+            if e > 0.3 then
+                cairo_save(cr); cairo_rectangle(cr, 0, yy, W, h); cairo_clip(cr)
+                opened(cr, d, s, yy, e, 'S', s.host, pinned and pinned.k == 'S' and pinned.i == r)
+                cairo_restore(cr)
+            end
             GA = old
         end
-        grow_graph(cr, q, yy, math.min(h, 26) + e * (h - 26), e, 330, 100, GREEN, 48, 70)
-        header_numbers(cr, q, by)
-        if e > 0.3 then
-            cairo_save(cr); cairo_rectangle(cr, 0, yy, W, h); cairo_clip(cr)
-            opened(cr, d, q, yy, e, 'Q', tostring(r))
-            cairo_restore(cr)
+    end
+    if live == 0 then text(cr, 'No site was shown in Google in these ' .. d.days .. ' days.', X.name, y2 + 92, SANS, 13, false, SOFT, 1, 'l') end
+    if g.foldS > 0 then
+        local names = {}
+        for i = live + 1, #d.site do names[#names + 1] = short(d.site[i].host) end
+        local never = none > 0 and string.format('%s never shown: %s', none == 1 and 'one' or none, table.concat(names, ', ')) or 'all of them were shown in Google'
+        fold_line(cr, y2 + g.h2 - FOLD, more == 'S' and 'Show fewer sites' or string.format('Show all %d sites', #d.site),
+            more == 'S' and never or (live > g.cS and string.format('%d quieter ones', live - g.cS) .. (none > 0 and ', ' or '') or '') .. (none > 0 and more ~= 'S' and string.format('%d never shown', none) or ''),
+            function() more = more ~= 'S' and 'S' or nil; pinned, focus = nil, nil end, more == 'S')
+    end
+
+    -- ----- searches -----
+    local y3 = g.y3
+    card(cr, 0.5, y3, W - 1, g.hq, 'What people searched for', 'most clicked first', 0)
+    heads(y3 + 56, 'Search')
+    text(cr, 'Views per ' .. d.per, X.sp, y3 + 56, SANS, 12, true, SOFT, 1 - clamp(g.sQ, 0, 1), 'l')
+    for r = 1, g.nQ do
+        local q, yy, h = d.query[r], g.qy[r], g.qh[r]
+        local w = g.wQ[r]
+        if w > 0.02 and h > 3 then
+            local e = sprQ[r] and sprQ[r].x or 0
+            local old = GA; GA = GA * smooth(w)
+            row_frame(cr, yy, h, e)
+            local by = yy + mix(h / 2 + 4.5, 25, e)
+            local size = math.floor(mix(13, 16, e) * 4 + 0.5) / 4
+            text(cr, fit(cr, q.q, SANS, size, e > 0.5, 286), X.name, by, SANS, size, e > 0.5, TEXT, 1, 'l')
+            grow_graph(cr, q, yy, h, e)
+            header_numbers(cr, q, by)
+            if e > 0.3 then
+                cairo_save(cr); cairo_rectangle(cr, 0, yy, W, h); cairo_clip(cr)
+                opened(cr, d, q, yy, e, 'Q', tostring(r), pinned and pinned.k == 'Q' and pinned.i == r)
+                cairo_restore(cr)
+            end
+            GA = old
         end
     end
+    if g.nQ == 0 then text(cr, 'Google has not named any searches yet.', X.name, y3 + 92, SANS, 13, false, SOFT, 1, 'l') end
+    if g.foldQ > 0 then
+        fold_line(cr, y3 + g.hq - FOLD, more == 'Q' and 'Show fewer searches' or string.format('Show all %d searches', g.nQ), '',
+            function() more = more ~= 'Q' and 'Q' or nil; pinned, focus = nil, nil end, more == 'Q')
+    end
+end
+
 end
 
 -- ===== comparison =====
+local is_sel, preset, colour_of, build_series, norm, norm_at, fmt, panel_rect, draw_compare
+do
 -- validated dark-surface categorical order; a site keeps its colour while it stays selected
 local HUES = {}
 for i, h in ipairs({'3987e5', 'd95926', '199e70', 'c98500', 'd55181', '0ca30c', '9085e9', 'e66767'}) do
@@ -953,7 +1084,7 @@ for i, h in ipairs({'3987e5', 'd95926', '199e70', 'c98500', 'd55181', '0ca30c', 
 end
 local GREY = {0.62, 0.62, 0.6}
 
-local function is_sel(h) for _, x in ipairs(cmp.sel) do if x == h then return true end end return false end
+function is_sel(h) for _, x in ipairs(cmp.sel) do if x == h then return true end end return false end
 local function free_slot()
     local used = {}
     for _, h in ipairs(cmp.sel) do if cmp.slot[h] then used[cmp.slot[h]] = true end end
@@ -980,7 +1111,7 @@ set_sites = function(list, keep_context)
     end
     bump()
 end
-local function preset(key, n)
+function preset(key, n)
     local l = live_sites()
     if key == 'impr' then table.sort(l, function(a, b) return a.i > b.i end)
     elseif key == 'clicks' then table.sort(l, function(a, b) return a.c > b.c end)
@@ -990,11 +1121,11 @@ local function preset(key, n)
     for i = 1, math.min(n, #l) do o[i] = l[i].host end
     set_sites(o)
 end
-local function colour_of(h) return is_sel(h) and HUES[cmp.slot[h] or 1] or GREY end
+function colour_of(h) return is_sel(h) and HUES[cmp.slot[h] or 1] or GREY end
 
 -- series for every live site under the current settings; false = no value that day
 local cache = {}
-local function build_series()
+function build_series()
     local key = data.days .. tostring(cmp.avg) .. data.meta[3]
     if cache.key == key then return cache end
     cache = {key = key, s = {}}
@@ -1036,7 +1167,7 @@ local function nice_top(v)
 end
 
 -- normalised 0..1 lines (1 = top of the chart) plus the axis top of each panel
-local norm = {}
+norm = {v = {}, top = {}}
 local function build_norm()
     local S = build_series()
     local key = S.key .. cmp.scale .. cmp.rev
@@ -1045,7 +1176,9 @@ local function build_norm()
     norm = {key = key, top = {}, v = {}, n = S.n}
     for p = 1, 4 do
         local top = 0
-        for _, h in ipairs(cmp.sel) do
+        local shown = cmp.sel
+        if #shown == 0 then shown = {}; for h in pairs(S.s) do shown[#shown + 1] = h end end
+        for _, h in ipairs(shown) do
             local s = S.s[h]
             if s then for _, v in ipairs(s.out[p]) do if v and v > top then top = v end end end
         end
@@ -1061,8 +1194,8 @@ local function build_norm()
             for k, v in ipairs(s.out[p]) do
                 if not v then o[k] = false
                 elseif p == 4 then o[k] = 1 - (v - 1) / math.max(norm.top[4] - 1, 1)
-                elseif p <= 2 and cmp.scale == '% OF PEAK' then o[k] = peak > 0 and v / peak or 0
-                elseif p <= 2 and cmp.scale == 'LOG' then
+                elseif p <= 2 and cmp.scale == '% of own best' then o[k] = peak > 0 and v / peak or 0
+                elseif p <= 2 and cmp.scale == 'Log scale' then
                     o[k] = math.log(1 + v) / math.log(1 + norm.top[p])
                 else o[k] = v / norm.top[p] end
             end
@@ -1087,7 +1220,7 @@ local function build_norm()
     return norm
 end
 
-local function norm_at(h, p, k)
+function norm_at(h, p, k)
     local v = norm.v[h] and norm.v[h][p]
     if not v then return false end
     local a, b = v.st[k], v.to[k]
@@ -1095,8 +1228,8 @@ local function norm_at(h, p, k)
     return b
 end
 
-local function fmt(p, v)
-    if not v then return '-' end
+function fmt(p, v)
+    if not v then return '–' end
     if p == 1 then return v >= 10 and commas(v) or (v == math.floor(v) and commas(v) or string.format('%.1f', v)) end
     if p == 2 then return v == math.floor(v) and commas(v) or string.format('%.1f', v) end
     if p == 3 then return string.format('%.1f%%', v) end
@@ -1105,9 +1238,9 @@ end
 
 -- plot rectangle of a panel
 local CX, CW = 58, 0
-local function panel_rect(g, p)
+function panel_rect(g, p)
     CW = W - 58 - 236
-    return CX, g.py[p] + 38, CW, g.ph[p] - 38 - 22
+    return CX, g.py[p] + 42, CW, g.ph[p] - 42 - 26
 end
 
 local function draw_line_norm(cr, h, p, x, y, w, hh, n, c, a, width)
@@ -1143,66 +1276,68 @@ local function insights(d)
         end
     end
     local o = {}
-    if up then o[#o + 1] = {'RISING FASTEST', short(up.host), string.format('%s > %s clicks', commas(up.oc), commas(up.nc)),
-        string.format('views %s > %s%s', commas(up.oi), commas(up.ni), d.has_prev and '' or ' (1st > 2nd half)'), GREEN, up.host} end
-    if down and down.gc >= 0 then o[#o + 1] = {'FALLING MOST', 'none', 'no site lost clicks', 'in this period', GREEN, nil}
-    elseif down then o[#o + 1] = {'FALLING MOST', short(down.host), string.format('%s > %s clicks', commas(down.oc), commas(down.nc)),
-        string.format('views %s > %s%s', commas(down.oi), commas(down.ni), d.has_prev and '' or ' (1st > 2nd half)'), RED, down.host} end
+    if up then o[#o + 1] = {d.has_prev and 'Rising fastest' or 'Rising, 2nd half of it', short(up.host), string.format('%s clicks, was %s', commas(up.nc), commas(up.oc)),
+        string.format('%s views, was %s%s', commas(up.ni), commas(up.oi), d.has_prev and '' or ''), GREEN, up.host} end
+    if down and down.gc >= 0 then o[#o + 1] = {d.has_prev and 'Falling most' or 'Falling, 2nd half of it', 'No site', 'none lost clicks', 'in this period', GREEN, nil}
+    elseif down then o[#o + 1] = {d.has_prev and 'Falling most' or 'Falling, 2nd half of it', short(down.host), string.format('%s clicks, was %s', commas(down.nc), commas(down.oc)),
+        string.format('%s views, was %s%s', commas(down.ni), commas(down.oi), d.has_prev and '' or ''), RED, down.host} end
     if d.op[1] then
         local q = d.op[1]
-        o[#o + 1] = {'BEST OPPORTUNITY', q.q, string.format('%s views, only %s click%s', commas(q.i), commas(q.c), q.c == 1 and '' or 's'),
-            string.format('position %.1f  %s', q.pos, short_url(q.page)), CYAN, q.page:match('^[^/]+')}
+        o[#o + 1] = {'Worth improving', q.q, string.format('%s views, %s', commas(q.i), q.c < 1 and 'no clicks' or string.format('only %s click%s', commas(q.c), q.c == 1 and '' or 's')),
+            string.format('place %.1f, %s', q.pos, short_url(q.page)), CYAN, q.page:match('^[^/]+')}
     end
-    if spike then o[#o + 1] = {'BIGGEST SPIKE', short(spike.s.host), string.format('%s views on %s', commas(spike.v),
-        (d.step == 7 and 'the week of ' or '') .. nice_date(d.meta[1], at_day(spike.k - 1))), string.format('a normal ' .. d.per:lower() .. ': %s', commas(spike.med)), YELLOW, spike.s.host} end
+    if spike then o[#o + 1] = {'Biggest spike', short(spike.s.host), string.format('%s views on %s', commas(spike.v),
+        (d.step == 7 and 'the week of ' or '') .. nice_date(d.meta[1], at_day(spike.k - 1))), string.format('a usual ' .. d.per .. ': %s', commas(spike.med)), CYAN, spike.s.host} end
     d.ins = o
     return o
 end
 
-local function draw_compare(cr, d, g)
+function draw_compare(cr, d, g)
     local S = build_series()
     build_norm()
     -- ----- toolbar and legend -----
-    card(cr, 0.5, g.ty, W - 1, g.th, 'COMPARE SITES', CYAN, nil, 0)
+    card(cr, 0.5, g.ty, W - 1, g.th, 'Compare sites', nil, 0)
     local x = W - 16
     local function group(opts)
         for i = #opts, 1, -1 do
             local o = opts[i]
-            local w = width_of(cr, o[1], DISPLAY, 8.5, true) + 22
+            local w = bwidth(cr, o[1])
             x = x - w
-            button(cr, o[1], x, g.ty + 9, w, o[2], CYAN, o[3])
+            button(cr, o[1], x, g.ty + 10, w, o[2], o[3])
             x = x - 5
         end
-        x = x - 14
+        x = x - 16
     end
     local function scale_opt(n) return {n, cmp.scale == n, function() cmp.scale = n; bump() end} end
-    group({scale_opt('REAL'), scale_opt('% OF PEAK'), scale_opt('LOG')})
-    group({{d.step == 7 and 'WEEKLY' or 'DAILY', not cmp.avg, function() cmp.avg = false; bump() end},
-        {d.step == 7 and '4-WEEK AVG' or '7-DAY AVG', cmp.avg, function() cmp.avg = true; bump() end}})
+    group({scale_opt('Numbers'), scale_opt('% of own best'), scale_opt('Log scale')})
+    group({{d.step == 7 and 'Weekly' or 'Daily', not cmp.avg, function() cmp.avg = false; bump() end},
+        {d.step == 7 and '4-week average' or '7-day average', cmp.avg, function() cmp.avg = true; bump() end}})
     x = 16
-    for _, o in ipairs({{'TOP 5 BY VIEWS', function() preset('impr', 5) end},
-        {'TOP 5 BY CLICKS', function() preset('clicks', 5) end}, {'RISING 5', function() preset('rise', 5) end},
-        {'FALLING 5', function() preset('fall', 5) end}, {'CLEAR', function() set_sites({}) end}}) do
-        local w = width_of(cr, o[1], DISPLAY, 8.5, true) + 22
-        button(cr, o[1], x, g.ty + 49, w, false, MAGENTA, o[2])
+    x = x + text(cr, 'Pick', x, g.ty + 69, SANS, 12.5, false, SOFT, 1, 'l') + 10
+    for _, o in ipairs({{'Most seen', function() preset('impr', 5) end},
+        {'Most clicked', function() preset('clicks', 5) end}, {'Rising', function() preset('rise', 5) end},
+        {'Falling', function() preset('fall', 5) end}, {'None', function() set_sites({}) end}}) do
+        local w = bwidth(cr, o[1])
+        button(cr, o[1], x, g.ty + 50, w, false, o[2])
         x = x + w + 6
     end
-    text(cr, string.format('click a site to show or hide it (%d of %d)', #cmp.sel, MAX_LINES), W - 16, g.ty + 64,
-        MONO, 10, false, DIM, 1, 'r')
-    local cw = (W - 32) / 5
+    text(cr, string.format('click a site to show or hide it, %d of at most %d shown', #cmp.sel, MAX_LINES), W - 16, g.ty + 69,
+        SANS, 12.5, false, SOFT, 1, 'r')
+    local cw = (W - 32 + 6) / 5
     for i, s in ipairs(live_sites()) do
-        local cx, cy = 16 + ((i - 1) % 5) * cw, g.ty + 82 + ((i - 1) // 5) * 27
+        local cx, cy = 16 + ((i - 1) % 5) * cw, g.ty + 90 + ((i - 1) // 5) * 34
         local on = is_sel(s.host)
         local c = colour_of(s.host)
-        rrect(cr, cx, cy, cw - 6, 22, 6); col(cr, on and c or WHITE, on and 0.16 or 0.03); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, on and c or DIM, on and 0.8 or 0.25); cairo_stroke(cr)
-        rrect(cr, cx + 8, cy + 7, 8, 8, 2); col(cr, c, on and 1 or 0.35); cairo_fill(cr)
-        text(cr, fit(cr, short(s.host), MONO, 10, on, cw - 84), cx + 22, cy + 15, MONO, 10, on, on and WHITE or DIM, 1, 'l')
-        text(cr, commas(s.i), cx + cw - 14, cy + 15, MONO, 9, false, DIM, 1, 'r')
-        region(cx, cy, cw - 6, 22, function()
-            if is_sel(s.host) then remove_site(s.host) else add_site(s.host) end
+        rrect(cr, cx, cy, cw - 6, 28, 7); col(cr, on and c or WHITE, on and 0.22 or 0.05); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1); col(cr, on and c or WHITE, on and 1 or 0.16); cairo_stroke(cr)
+        if on then ICON(cr, 'ok', cx + 7, cy + 7, 14, c, 1, 2.4)
+        else rrect(cr, cx + 10, cy + 10, 8, 8, 2); cairo_set_line_width(cr, 1.2); col(cr, SOFT, 0.8); cairo_stroke(cr) end
+        local vw = text(cr, commas(s.i), cx + cw - 15, cy + 18.5, SANS, 12, false, SOFT, 1, 'r')
+        text(cr, fit(cr, short(s.host), SANS, 12.5, on, cw - 50 - vw), cx + 27, cy + 18.5, SANS, 12.5, on, TEXT, 1, 'l')
+        region(cx, cy, cw - 6, 28, function()
+            if is_sel(s.host) then remove_site(s.host); cmp.mute = s.host else add_site(s.host); cmp.mute = nil end
             bump()
-        end, 6, c)
+        end, 7, c)
         regions[cur][#regions[cur]].host = s.host
     end
 
@@ -1211,31 +1346,28 @@ local function draw_compare(cr, d, g)
     for p = 1, 4 do
         local y, h = g.py[p], g.ph[p]
         local e = sprP[p] and sprP[p].x or 0
-        local c = ({MAGENTA, CYAN, GREEN, YELLOW})[p]
-        rrect(cr, 0.5, y, W - 1, h, 10); col(cr, WHITE, 0.022 + 0.012 * e); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, c, 0.28 + 0.5 * e); cairo_stroke(cr)
-        if e > 0.02 then corners(cr, -2.5, y - 3, W + 5, h + 6, 12, c, e, 2) end
-        cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1)
-        seg(cr, 16, y + 13, 16, y + 24)
-        local adv = text(cr, PANELS[p], 26, y + 23, DISPLAY, 10, true, e > 0.5 and WHITE or c, 1, 'l')
-        local note = p == 4 and 'higher on the chart is better'
-            or (p <= 2 and (cmp.scale == '% OF PEAK' and "% of each site's own best day"
-            or (cmp.scale == 'LOG' and 'log scale' or 'per ' .. d.per:lower())) or 'clicks / impressions')
+        rrect(cr, 0.5, y, W - 1, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
+        rrect(cr, 0.5, y, W - 1, h, 12); cairo_set_line_width(cr, 1 + 0.4 * e); col(cr, e > 0.02 and CYAN or WHITE, 0.13 + 0.6 * e); cairo_stroke(cr)
+        local adv = text(cr, PANELS[p], 16, y + 25, SANS, 14, true, TEXT, 1, 'l')
+        local note = p == 4 and '1 is the top'
+            or (p <= 2 and (cmp.scale == '% of own best' and "% of each site's own best " .. d.per
+            or ((cmp.scale == 'Log scale' and 'log scale, ' or '') .. 'per ' .. d.per)) or 'clicks out of 100 views')
         if cmp.avg then note = note .. (d.step == 7 and ', 4-week average' or ', 7-day average') end
-        text(cr, note, 26 + adv + 12, y + 23, MONO, 9, false, DIM, 1, 'l')
+        text(cr, note, 16 + adv + 10, y + 25, SANS, 12.5, false, SOFT, 1, 'l')
         local px, py, pw, ph = panel_rect(g, p)
+        if #cmp.sel == 0 then text(cr, 'Pick a site above to see its line here.', px + pw / 2, py + ph / 2, SANS, 14, true, TEXT, 1, 'c') end
         local steps = e > 0.5 and 4 or 2
         for k = 0, steps do
             local f = k / steps
             local yy = py + ph * (1 - f)
-            cairo_set_line_width(cr, 1); col(cr, DIM, k == 0 and 0.3 or 0.12); seg(cr, px, yy, px + pw, yy)
+            cairo_set_line_width(cr, 1); col(cr, WHITE, k == 0 and 0.22 or 0.08); seg(cr, px, yy, px + pw, yy)
             local lab
             if p == 4 then lab = string.format('%.0f', norm.top[4] - f * (norm.top[4] - 1))
-            elseif p <= 2 and cmp.scale == '% OF PEAK' then lab = string.format('%d%%', f * 100)
-            elseif p <= 2 and cmp.scale == 'LOG' then
+            elseif p <= 2 and cmp.scale == '% of own best' then lab = string.format('%d%%', f * 100)
+            elseif p <= 2 and cmp.scale == 'Log scale' then
                 lab = fmt(p, math.floor((1 + norm.top[p]) ^ f - 1 + 0.5))
             else lab = fmt(p, norm.top[p] * f) end
-            text(cr, lab, px - 8, yy + 3, MONO, 9, false, DIM, 1, 'r')
+            text(cr, lab, px - 8, yy + 4, SANS, 12, false, SOFT, 1, 'r')
         end
         cairo_save(cr)
         cairo_rectangle(cr, px - 2, py - 3, pw + 4, ph + 6); cairo_clip(cr)
@@ -1259,7 +1391,7 @@ local function draw_compare(cr, d, g)
         if n > 1 then
             for k = 0, 4 do
                 local i = math.floor((n - 1) * k / 4 + 0.5)
-                text(cr, point_date(i), px + pw * i / (n - 1), y + h - 7, MONO, 9, false, DIM, 1,
+                text(cr, point_date(i), px + pw * i / (n - 1), y + h - 9, SANS, 12, false, SOFT, 1,
                     k == 0 and 'l' or (k == 4 and 'r' or 'c'))
             end
         end
@@ -1267,20 +1399,20 @@ local function draw_compare(cr, d, g)
 
     -- ----- insights -----
     local ins = insights(d)
-    local iw = (W - 3 * 10) / 4
+    local iw = (W - 3 * 10) / 4                       -- each of them compares its site when clicked
     for i, o in ipairs(ins) do
         local ix = (i - 1) * (iw + 10)
         local c = o[5]
-        rrect(cr, ix + 0.5, g.iy, iw - 1, g.ih, 10); col(cr, c, 0.05); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, c, 0.35); cairo_stroke(cr)
-        cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1)
-        seg(cr, ix + 14, g.iy + 14, ix + 14, g.iy + 25)
-        text(cr, o[1], ix + 23, g.iy + 24, DISPLAY, 8.5, true, c, 1, 'l')
-        text(cr, fit(cr, o[2], MONO, 14, true, iw - 28), ix + 14, g.iy + 52, MONO, 14, true, WHITE, 1, 'l')
-        text(cr, fit(cr, o[3], MONO, 10, false, iw - 28), ix + 14, g.iy + 75, MONO, 10, false, TEXT, 1, 'l')
-        text(cr, fit(cr, o[4], MONO, 10, false, iw - 28), ix + 14, g.iy + 94, MONO, 10, false, DIM, 1, 'l')
+        rrect(cr, ix + 0.5, g.iy, iw - 1, g.ih, 12); col(cr, BG, CARD_TINT); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1); col(cr, WHITE, 0.13); cairo_stroke(cr)
+        if i <= 2 then tri(cr, ix + 20, g.iy + 21.5, i == 1, c, 5) else ICON(cr, i == 3 and 'star' or 'info', ix + 13, g.iy + 14, 14, c, 1) end
+        text(cr, o[1], ix + 34, g.iy + 26, SANS, 12.5, true, SOFT, 1, 'l')
+        text(cr, fit(cr, o[2], SANS, 15, true, iw - 28), ix + 14, g.iy + 54, SANS, 15, true, TEXT, 1, 'l')
+        text(cr, fit(cr, o[3], SANS, 12.5, false, iw - 28), ix + 14, g.iy + 78, SANS, 12.5, false, TEXT, 1, 'l')
+        text(cr, fit(cr, o[4], SANS, 12.5, false, iw - 28), ix + 14, g.iy + 98, SANS, 12.5, false, SOFT, 1, 'l')
         region(ix, g.iy, iw, g.ih, function() if o[6] and d.by_host[o[6]] then set_sites({o[6]}, true) end end, 10, c)
     end
+end
 end
 
 -- ===== things drawn on top every frame =====
@@ -1290,8 +1422,8 @@ local function value_list(cr, g, p, k)
     local S = build_series()
     local x1 = W - 16
     local x0 = W - 218
-    local y = g.py[p] + 23
-    text(cr, k and long_date(k - 1) or (p <= 2 and 'TOTAL' or 'AVERAGE'), x1, y, MONO, 9, true, k and WHITE or DIM, 1, 'r')
+    local y = g.py[p] + 25
+    text(cr, k and long_date(k - 1) or (p <= 2 and 'Total' or 'Average'), x1, y, SANS, 12, true, k and WHITE or SOFT, 1, 'r')
     local rows = {}
     local function add(h)
         local s = S.s[h]
@@ -1305,25 +1437,32 @@ local function value_list(cr, g, p, k)
         if p == 4 then return a[2] < b[2] end
         return a[2] > b[2]
     end)
-    local room = math.floor((g.ph[p] - 40) / 17)
+    local room = math.floor((g.ph[p] - 40) / 20)
     for i = 1, math.min(#rows, room) do
         local h, v = rows[i][1], rows[i][2]
-        local yy = y + 6 + i * 17
+        local yy = y + 5 + i * 20
         local hot = cmp.hover == h
         local c = is_sel(h) and colour_of(h) or WHITE
-        if hot then rrect(cr, x0 - 6, yy - 12, x1 - x0 + 12, 16, 4); col(cr, c, 0.22); cairo_fill(cr) end
-        rrect(cr, x0, yy - 8, 8, 8, 2); col(cr, c, 1); cairo_fill(cr)
-        text(cr, fit(cr, short(h), MONO, 10, hot, 116), x0 + 14, yy, MONO, 10, hot, hot and WHITE or TEXT, 1, 'l')
-        text(cr, fmt(p, v), x1, yy, MONO, 10, true, v and TEXT or DIM, 1, 'r')
+        if hot then rrect(cr, x0 - 6, yy - 14, x1 - x0 + 12, 20, 5); col(cr, c, 0.22); cairo_fill(cr) end
+        rrect(cr, x0, yy - 9, 9, 9, 2); col(cr, c, 1); cairo_fill(cr)
+        text(cr, fit(cr, short(h), SANS, 12.5, hot, 124), x0 + 17, yy, SANS, 12.5, hot, TEXT, 1, 'l')
+        text(cr, fmt(p, v), x1, yy, SANS, 12.5, true, v and TEXT or SOFT, 1, 'r')
     end
     if #rows > room then
-        text(cr, string.format('+%d more', #rows - room), x0 + 14, y + 6 + (room + 1) * 17 - 4, MONO, 9, false, DIM, 1, 'l')
+        text(cr, string.format('+%d more', #rows - room), x0 + 17, y + 4 + (room + 1) * 20, SANS, 12, false, SOFT, 1, 'l')
     end
 end
 
 -- which site the pointer is on: legend chip, value list row or nearest line
 local function find_hover(g)
-    for _, r in ipairs(regions[2]) do if r.host and inside(r.x, r.y, r.w, r.h) then return r.host end end
+    for _, r in ipairs(regions[2]) do
+        if r.host and inside(r.x, r.y, r.w, r.h) then
+            if r.host == cmp.mute then return nil end      -- just switched off: no preview until the pointer comes back
+            cmp.mute = nil
+            return r.host
+        end
+    end
+    cmp.mute = nil
     if panel == 0 then return nil end
     local px, py, pw, ph = panel_rect(g, panel)
     local n = norm.n or 0
@@ -1378,13 +1517,14 @@ local function draw_overlay(cr, d, dt, g, gc)
                 end
                 local i, c, po = p.impr[k] or 0, p.clicks[k] or 0, p.pos[k] or 0
                 tooltip(cr, {{long_date(k - 1) .. '   ', WHITE}, {commas(i) .. ' views   ', TEXT},
-                    {commas(c) .. ' clicks   ', TEXT}, {i > 0 and string.format('%.1f%% CTR   ', 100 * c / i) or '- CTR   ', TEXT},
-                    {po > 0 and string.format('position %.1f', po) or 'not shown', TEXT}}, cx, p.ty, p.x, p.x + p.w, p.c)
+                    {commas(c) .. ' clicks   ', TEXT}, {i > 0 and string.format('%.1f%% click rate   ', 100 * c / i) or 'no views   ', TEXT},
+                    {po > 0 and string.format('place %.1f', po) or 'not shown', TEXT}}, cx, p.ty, p.x, p.x + p.w, CYAN)
             end
         end
     else
         local S = build_series()
         local k, cx
+        GA = smooth(clamp(view.x * 2 - 1, 0, 1))             -- comes in with its view
         if panel > 0 and (S.n or 0) > 1 then
             local px, _, pw = panel_rect(gc, panel)
             if mx >= px - 6 and mx <= px + pw + 6 then
@@ -1412,6 +1552,7 @@ local function draw_overlay(cr, d, dt, g, gc)
         end
         local hv = inside_board and find_hover(gc) or nil
         if hv ~= cmp.hover then cmp.hover = hv; dirty = true end
+        GA = 1
     end
     if not used then cross.x = nil end
     -- buttons light up under the pointer
@@ -1420,6 +1561,23 @@ local function draw_overlay(cr, d, dt, g, gc)
             rrect(cr, r.x, r.y, r.w, r.h, r.r); col(cr, r.c, 0.16); cairo_fill_preserve(cr)
             cairo_set_line_width(cr, 1.5); col(cr, r.c, 1); cairo_stroke(cr)
         end
+    end
+    if press then
+        press.t = press.t + dt / 0.35
+        if press.t >= 1 then press = nil else
+            rrect(cr, press.x, press.y, press.w, press.h, press.r); col(cr, WHITE, 0.30 * (1 - smooth(press.t))); cairo_fill(cr)
+            moving = true
+        end
+    end
+    local te = tween(toast_tw, toast and os.time() - toast_at < 4 and 1 or 0, dt, 0.4)
+    if te > 0.01 and toast then
+        local tw = width_of(cr, toast, SANS, 13.5, true) + 56
+        local tx, ty = W / 2 - tw / 2, H - 20 - 34 * te
+        GA = te
+        rrect(cr, tx, ty, tw, 36, 9); col(cr, BG, 0.96); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1.4); col(cr, CYAN, 0.9); cairo_stroke(cr); dot(cr, tx + 20, ty + 18, 4, CYAN, 1)
+        text(cr, toast, W / 2 + 9, ty + 23, SANS, 13.5, true, WHITE, 1, 'c')
+        GA = 1
     end
 end
 
@@ -1474,56 +1632,64 @@ local function draw_frame(cr, FW, FH)
     seg(cr, FW / 2 - 36, 5, FW / 2 + 36, 5); seg(cr, FW / 2 - 36, FH - 5, FW / 2 + 36, FH - 5)
 end
 
-local range_names = {'28 DAYS', '60', '90', '365'}
-local function range_rect(cr, i)
-    local x = 404
-    for k = 1, i - 1 do x = x + width_of(cr, range_names[k], DISPLAY, 9, true) + 22 end
-    return x, 7, width_of(cr, range_names[i], DISPLAY, 9, true) + 20, 24
+-- ===== header =====
+local range_names, TAB, tab_rect, range_rect, draw_header, draw_synced
+do
+range_names = {'28 days', '60 days', '90 days', '365 days'}
+TAB = {{'Overview', 0}, {'Compare', 1}}
+local function pill_rect(cr, x, names, i)          -- names: texts, or {text, ...}
+    local function w(k) local n = names[k]; return width_of(cr, type(n) == 'table' and n[1] or n, SANS, 13, true) + 26 end
+    for k = 1, i - 1 do x = x + w(k) + 2 end
+    return x, 5, w(i), 30
 end
+function tab_rect(cr, i) return pill_rect(cr, 192, TAB, i) end
+function range_rect(cr, i) return pill_rect(cr, 412, range_names, i) end
 
-local TAB = {{'OVERVIEW', 0}, {'COMPARE', 1}}
-local function tab_rect(cr, i)
-    local x = 186
-    for k = 1, i - 1 do x = x + width_of(cr, TAB[k][1], DISPLAY, 9, true) + 26 end
-    return x, 7, width_of(cr, TAB[i][1], DISPLAY, 9, true) + 24, 24
-end
-
-local function draw_header(cr, d)
-    text(cr, 'SEARCH CONSOLE', 6, 25, DISPLAY, 15, true, CYAN, 1, 'l')
+function draw_header(cr, d)
+    text(cr, 'SEARCH CONSOLE', 4, 26, DISPLAY, 15, true, CYAN, 1, 'l')
     local lg = cairo_pattern_create_linear(0, 0, W, 0)
     for _, s in ipairs({{0, CYAN}, {0.5, MAGENTA}, {1, CYAN}}) do
         cairo_pattern_add_color_stop_rgba(lg, s[1], s[2][1], s[2][2], s[2][3], 0.9)
     end
-    cairo_set_source(cr, lg); cairo_set_line_width(cr, 1); seg(cr, 0, 40, W, 40)
+    cairo_set_source(cr, lg); cairo_set_line_width(cr, 1); seg(cr, 0, 49, W, 49)
     cairo_pattern_destroy(lg)
-    if not d then
-        badge(cr, W - 2, 6, 'DATA', 'NOT LOADED YET', RED)
+    if d then
+        local y = d.days > 300 and ' %Y' or ''
+        local s = os.date('%d %b' .. y, day_time(d.meta[1])) .. ' to ' .. os.date('%d %b' .. y, day_time(d.meta[2]))
+        local w = math.max(188, width_of(cr, s, SANS, 13, true)) + 24
+        rrect(cr, W - w, 1, w, 43, 10); col(cr, BG, 0.5); cairo_fill(cr)
+        text(cr, s, W - 12, 18, SANS, 13, true, TEXT, 1, 'r')
         return
     end
-    badge(cr, W - 2, 6, nice_date(d.meta[1]) .. ' -', os.date(d.days > 300 and '%d %b %Y' or '%d %b', day_time(d.meta[2])), CYAN)
+    local cx, cy = W / 2, 330
+    rrect(cr, cx - 330, cy - 110, 660, 250, 14); col(cr, BG, 0.6); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, 1.2); col(cr, WHITE, 0.16); cairo_stroke(cr)
+    dot(cr, cx, cy - 62, 23, CYAN, 0.2); ICON(cr, 'info', cx - 12, cy - 74, 24, CYAN, 1, 2.4)
+    text(cr, 'No search figures yet', cx, cy - 4, SANS, 20, true, TEXT, 1, 'c')
+    text(cr, 'How often your sites were seen and clicked in Google appears here. It is fetched every hour;', cx, cy + 26, SANS, 13, false, SOFT, 1, 'c')
+    text(cr, 'the domain and its key belong in ~/.config/neon-grid/.env. To fetch it now:', cx, cy + 46, SANS, 13, false, SOFT, 1, 'c')
+    text(cr, 'systemctl --user start neon-gsc.service', cx, cy + 82, MONO, 13.5, true, TEXT, 1, 'c')
 end
 
--- "SYNCED 12m 05s AGO", counted live
-local function draw_synced(cr, d)
-    local dv = os.date(d.days > 300 and '%d %b %Y' or '%d %b', day_time(d.meta[2]))
-    local x = W - 2 - (width_of(cr, dv, DISPLAY, 10, true) + width_of(cr, nice_date(d.meta[1]) .. ' -', DISPLAY, 10, false) + 34) - 10
-    local age = math.max(0, os.time() - (tonumber(d.meta[3]) or 0))
-    local h, m, sec = age // 3600, age % 3600 // 60, age % 60
-    local v = h > 0 and string.format('%dh %02dm %02ds', h, m, sec) or (m > 0 and string.format('%dm %02ds', m, sec) or sec .. 's')
-    local c = age > 6 * 3600 and RED or (age > 2 * 3600 and YELLOW or GREEN)
-    -- fixed width, so the badge does not twitch every second
-    local lw, aw = width_of(cr, 'SYNCED', DISPLAY, 9, false), width_of(cr, 'AGO', DISPLAY, 9, false)
-    local vw = width_of(cr, h > 0 and '0h 00m 00s' or '00m 00s', MONO, 11, true)
-    local w = lw + vw + aw + 52
-    x = x - w
-    rrect(cr, x, 6, w, 24, 12); col(cr, c, 0.14); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, c, 0.7); cairo_stroke(cr)
-    local pulse = 0.5 + 0.5 * math.sin(T * 2.2)
-    dot(cr, x + 13, 18, 4 + 3 * pulse, c, 0.10 + 0.14 * (1 - pulse))
-    dot(cr, x + 13, 18, 3, c, 1)
-    text(cr, 'SYNCED', x + 23, 22, DISPLAY, 9, false, DIM, 1, 'l')
-    text(cr, v, x + 30 + lw + vw, 22, MONO, 11, true, c, 1, 'r')
-    text(cr, 'AGO', x + 37 + lw + vw, 22, DISPLAY, 9, false, DIM, 1, 'l')
+-- how old the figures are, counted live; the exact time on hover
+function draw_synced(cr, d)
+    local at = tonumber(d.meta[3]) or 0
+    local age = math.max(0, os.time() - at)
+    local h, m = age // 3600, age % 3600 // 60
+    local since = h >= 48 and string.format('%d days', h // 24) or (h > 0 and string.format('%d h %d min', h, m) or (m > 0 and m .. ' min' or age .. ' s'))
+    local late = age > 6 * 3600 and RED or (age > 2 * 3600 and AMBER) or nil
+    local adv = text(cr, (late and 'not updated for ' or 'updated ') .. since .. (late and '' or ' ago'), W - 12, 36, SANS, 12.5, false, late and TEXT or SOFT, 1, 'r')
+    if late then ICON(cr, 'warn', W - 12 - adv - 20, 24, 14, late, 1)
+    else
+        local pulse = 0.5 + 0.5 * math.sin(T * 2.2)
+        dot(cr, W - 12 - adv - 11, 31.5, 4 + 3 * pulse, GREEN, 0.10 + 0.14 * (1 - pulse)); dot(cr, W - 12 - adv - 11, 31.5, 3, GREEN, 1)
+    end
+    if inside(W - 220, 0, 220, 44) then
+        tooltip(cr, {{string.format('fetched %s, %d:%02d:%02d ago, %s', os.date('%d %b at %H:%M:%S', at), h, m, age % 60,
+            late and 'should be every hour' or 'next one within the hour'), TEXT}},
+            W - 100, 50, 0, W, CYAN)
+    end
+end
 end
 
 -- cached drawing surfaces
@@ -1566,6 +1732,16 @@ local function data_check()
         local new = load_data(days)
         if new then new.first = first; store[days] = new; d = new end
     end
+    if not d and not data then                -- nothing for this range yet: take any other there is
+        for i, k in ipairs(RANGES) do
+            d = load_data(k)
+            if d then range_i, store[k] = i, d; break end
+        end
+    elseif not d and switch then              -- asked for a range that has no file: say so and stay
+        for i, k in ipairs(RANGES) do if k == data.days then range_i = i end end
+        switch, dirty = false, true
+        toast, toast_at = string.format('No figures for %d days yet, still showing %d', days, data.days), os.time()
+    end
     if not d or d == data then return end
     local fresh = data == nil
     if switch and not fresh then            -- keep the old picture and fade it out
@@ -1580,7 +1756,13 @@ local function data_check()
     dirty, drawn.frame, drawn.over, drawn.comp = true, nil, nil, nil
     for i = #cmp.sel, 1, -1 do if not d.by_host[cmp.sel[i]] then table.remove(cmp.sel, i) end end
     if fresh then preset('impr', 5) end
-    if pinned and pinned.i > (pinned.k == 'Q' and #d.query or #d.site) then pinned = nil end
+    if pinned and pinned.k ~= 'A' then        -- a kept row follows its site or search, not its rank
+        local list, found = pinned.k == 'Q' and d.query or d.site, nil
+        for i, s in ipairs(list) do if (s.host or s.q) == pinned.id then found = i end end
+        local s0, q0, s1, q1, s2, q2 = counts()
+        local shown = pinned.k == 'S' and (more == 'S' and s1 or (more == 'Q' and s2 or s0)) or (more == 'Q' and q2 or (more == 'S' and q1 or q0))
+        pinned = found and found <= shown and {k = pinned.k, i = found, id = pinned.id} or nil
+    end
 end
 
 function conky_gsc()
@@ -1627,7 +1809,7 @@ function conky_gsc()
         moving = false
         local f = (view.want == 0) and (focus or pinned) or nil
         tween(sprA, f and f.k == 'A' and 1 or 0, dt)
-        local nS, nQ = n_rows()
+        local nS, nQ = #d.site, #d.query
         local eS, eQ = {}, {}
         for i = 1, nS do
             sprS[i] = sprS[i] or {}
@@ -1637,7 +1819,8 @@ function conky_gsc()
             sprQ[i] = sprQ[i] or {}
             eQ[i] = tween(sprQ[i], f and f.k == 'Q' and f.i == i and 1 or 0, dt)
         end
-        g = layout(clamp(sprA.x, 0, 1), eS, eQ)
+        g = layout(clamp(sprA.x, 0, 1), eS, eQ, tween(sprM.S, more == 'S' and 1 or 0, dt, 0.45, BETWEEN),
+            tween(sprM.Q, more == 'Q' and 1 or 0, dt, 0.45, BETWEEN))
         local moveO = moving
         moving = false
         local eP = {}
@@ -1694,40 +1877,43 @@ function conky_gsc()
     local x1, ty, w1, th = tab_rect(cr, 1)
     local x2, _, w2 = tab_rect(cr, 2)
     local tx, tw = mix(x1, x2, tabs_v), mix(w1, w2, tabs_v)
-    rrect(cr, x1 - 3, ty - 3, x2 + w2 - x1 + 6, th + 6, 15); col(cr, WHITE, 0.04); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, CYAN, 0.3); cairo_stroke(cr)
-    rrect(cr, tx, ty, tw, th, 12); col(cr, CYAN, 0.9); cairo_fill(cr)
+    local function trough(x, w)
+        rrect(cr, x, ty - 3, w, th + 6, 10); col(cr, BG, 0.5); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1); col(cr, WHITE, 0.14); cairo_stroke(cr)
+    end
+    local function chosen(x, w)
+        rrect(cr, x, ty, w, th, 8); col(cr, CYAN, 0.28); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1.4); col(cr, CYAN, 1); cairo_stroke(cr)
+    end
+    trough(x1 - 3, x2 + w2 - x1 + 6); chosen(tx, tw)
     for i = 1, 2 do
         local x, y, w, h = tab_rect(cr, i)
         local on = math.abs(tabs_v - TAB[i][2]) < 0.5
-        local hot = inside(x, y, w, h)
-        text(cr, TAB[i][1], x + w / 2, y + 16, DISPLAY, 9, true, on and BG or (hot and WHITE or TEXT), 1, 'c')
+        text(cr, TAB[i][1], x + w / 2, y + 19.5, SANS, 13, on, on and WHITE or TEXT, 1, 'c')
     end
-    local a1, _, _, _ = range_rect(cr, 1)
+    local a1 = range_rect(cr, 1)
     local a4, _, w4 = range_rect(cr, 4)
     local lo = math.max(1, math.min(3, math.floor(range_v)))
     local xa, _, wa = range_rect(cr, lo)
     local xb, _, wb = range_rect(cr, lo + 1)
-    rrect(cr, a1 - 3, 4, a4 + w4 - a1 + 6, 30, 15); col(cr, WHITE, 0.04); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, MAGENTA, 0.3); cairo_stroke(cr)
-    rrect(cr, mix(xa, xb, range_v - lo), 7, mix(wa, wb, range_v - lo), 24, 12); col(cr, MAGENTA, 0.9); cairo_fill(cr)
+    trough(a1 - 3, a4 + w4 - a1 + 6); chosen(mix(xa, xb, range_v - lo), mix(wa, wb, range_v - lo))
     for i = 1, 4 do
         local x, y, w, h = range_rect(cr, i)
-        text(cr, range_names[i], x + w / 2, y + 16, DISPLAY, 9, true, math.abs(range_v - i) < 0.5 and BG
-            or (inside(x, y, w, h) and WHITE or TEXT), 1, 'c')
+        local on = math.abs(range_v - i) < 0.5
+        text(cr, range_names[i], x + w / 2, y + 19.5, SANS, 13, on, on and WHITE or TEXT, 1, 'c')
     end
     for v = 1, 2 do
         if not regions[v].tabs then
             regions[v].tabs = true
             for i = 1, 4 do
                 local x, y, w, h = range_rect(cr, i)
-                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 12, c = MAGENTA, fn = function()
+                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 8, c = CYAN, fn = function()
                     if i ~= range_i then range_i, next_load = i, 0; switch = true end
                 end})
             end
             for i = 1, 2 do
                 local x, y, w, h = tab_rect(cr, i)
-                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 12, c = CYAN, fn = function()
+                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 8, c = CYAN, fn = function()
                     if view.want ~= TAB[i][2] then view.want = TAB[i][2]; focus, panel, cmp.hover = nil, 0, nil end
                 end})
             end

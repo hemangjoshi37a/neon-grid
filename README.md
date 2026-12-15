@@ -93,7 +93,7 @@ Nemo and GNOME Terminal glide when you turn the wheel.
 
 <img src="docs/hover.webp" alt="Command panel: cards open under the pointer" width="100%">
 
-**Command panel.** Hover a card and it opens; click to pin it. End, restart or slow down an app, change the fan mode or
+**Command panel.** It starts with the answer: all fine, or what is wrong and what to do about it. Hover a card and it opens; click to pin it. End, restart or slow down an app, change the fan mode or
 the power profile. The app table shows what each app does on the disk and on the network, and the Network and Storage
 cards list the same apps from their side. Storage shows each drive's health (life left, temperature, data written,
 as the drive itself reports it) and Power the battery's wear and charge cycles. Nothing here runs as root. The eye at the top right hides all widgets.
@@ -107,11 +107,12 @@ as the drive itself reports it) and Power the battery's wear and charge cycles. 
 
 For a second monitor. Needs a Google service account with read access.
 
-- totals, every site and the top 20 queries
+- is it going well, what rises, what falls, what is worth improving
+- every site and the top 20 searches, the quiet ones folded away
 - hover a site or a query to open it
 - compare up to eight sites on four charts that share one time axis
 - 28, 60, 90 or 365 days; daily or 7-day average
-- "synced 14m 32s ago", so you know how fresh it is
+- "updated 12 min ago", so you know how fresh it is
 
 No monitor or no account? It is simply left out.
 

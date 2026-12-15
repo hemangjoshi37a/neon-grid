@@ -1,5 +1,7 @@
--- Neon-Grid command panel (laptop screen): header, then a 4-column grid: processor, memory,
--- graphics, temperature / apps, network, storage / Claude usage, cooling, power.
+-- Neon-Grid command panel (laptop screen): header, one sentence that says whether the machine is
+-- fine (assess()), then a 4-column grid: processor, memory, graphics, temperature / apps, network,
+-- storage / Claude usage, cooling, power. Colour: CYAN = the main series, MAGENTA = a second one,
+-- AMBER and RED only for things that need attention.
 -- Hover opens a card, a click pins it, buttons act through neon-act. Data comes from
 -- neon-deck.txt and neon-apps.json, written by neon-deck.py.
 --
@@ -21,13 +23,16 @@ local CYAN    = {0.00, 0.94, 1.00}
 local MAGENTA = {1.00, 0.17, 0.84}
 local GREEN   = {0.16, 1.00, 0.64}
 local YELLOW  = {0.98, 0.97, 0.44}
-local RED     = {1.00, 0.47, 0.54}
+local RED     = {1.00, 0.38, 0.33}
 local ORANGE  = {1.00, 0.55, 0.26}
 local TEXT    = {0.84, 0.96, 1.00}
 local DIM     = {0.48, 0.53, 0.66}
 local BG      = {0.031, 0.039, 0.078}
 local WHITE   = {1, 1, 1}
-local MONO, DISPLAY = 'JetBrains Mono', 'Orbitron'
+local AMBER   = {1.00, 0.74, 0.20}   -- needs attention; RED: needs it now (neither follows the wallpaper)
+local SOFT    = {0.66, 0.70, 0.80}   -- quiet text on the cards: DIM lifted further
+local CARD_TINT = 0.50               -- background colour behind each card, on top of the glass: keeps 4.5:1 on bright wallpapers
+local SANS, MONO, DISPLAY = 'Noto Sans', 'JetBrains Mono', 'Orbitron'
 -- one shared object: conky never frees these, so making one per text draw leaks GiBs a day
 local EXT = cairo_text_extents_t:create()
 
@@ -40,7 +45,7 @@ do  -- the glass lets bright wallpaper through: quiet text is lifted towards the
     local plain = refresh_palette
     refresh_palette = function()
         plain()
-        for i = 1, 3 do DIM[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.45 end
+        for i = 1, 3 do DIM[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.45; SOFT[i] = DIM[i] + (TEXT[i] - DIM[i]) * 0.35 end
     end
 end
 refresh_palette()
@@ -190,9 +195,9 @@ local function fit(cr, s, face, size, bold, maxw)
         while lo < hi do
             local m = (lo + hi + 1) // 2
             local cut = n and s:sub(1, (utf8.offset(s, m + 1) or #s + 1) - 1) or s:sub(1, m)
-            if width_of(cr, cut .. '..', face, size, bold) <= maxw then lo = m else hi = m - 1 end
+            if width_of(cr, cut .. '…', face, size, bold) <= maxw then lo = m else hi = m - 1 end
         end
-        out = (n and s:sub(1, (utf8.offset(s, lo + 1) or #s + 1) - 1) or s:sub(1, lo)) .. '..'
+        out = (n and s:sub(1, (utf8.offset(s, lo + 1) or #s + 1) - 1) or s:sub(1, lo)) .. '…'
     end
     fits[k] = out
     return out
@@ -305,19 +310,22 @@ local sort_by, selected, confirm = 'cpu', nil, nil
 local order = {}                           -- app ids in the order shown
 local rowpos, meter = {}, {}               -- tweens for app rows and bars
 local toast, toast_at, toast_tw = nil, 0, {}
+local pending = {}                         -- fan / profile just asked for, until the machine reports it
+local press = nil                          -- the thing just clicked flashes
 local next_look = 0
 local W, H = 1770, 996
 local PAD, GAP = 18, 12
-local TOP = 136                            -- where the cards start, below the header
-local FOOT = 34
+local BAND = 136                           -- the verdict, below the header
+local TOP = 212                            -- where the cards start
+local FOOT = 46
 local want_since = nil
 
 -- The grid: four equal columns, three rows. An opened card takes room from its neighbours in
 -- the same row and from the other rows, so it stays under the pointer and nothing is covered.
 local GRID = {
-    {h = 236, open = 112, {'cpu', 1, 1.50}, {'mem', 1, 1.50}, {'gpu', 1, 1.50}, {'temp', 1, 1.50}},
-    {h = 352, open = 92, {'apps', 2, 1.16}, {'net', 1, 1.46}, {'disk', 1, 1.46}},
-    {h = 200, open = 124, {'claude', 2, 1.14}, {'cool', 1, 1.40}, {'power', 1, 1.40}},
+    {h = 172, open = 152, {'cpu', 1, 1.50}, {'mem', 1, 1.50}, {'gpu', 1, 1.50}, {'temp', 1, 1.50}},
+    {h = 344, open = 134, {'apps', 2, 1.16}, {'net', 1, 1.46}, {'disk', 1, 1.46}},
+    {h = 198, open = 134, {'claude', 2, 1}, {'cool', 1, 1}, {'power', 1, 1}},   -- only taller: their switches must not slide sideways
 }
 local ROW_OF = {}
 for r, row in ipairs(GRID) do for _, c in ipairs(row) do ROW_OF[c[1]] = r end end
@@ -382,24 +390,46 @@ end
 
 -- ===== actions =====
 local ACT = os.getenv('HOME') .. '/.config/conky/neon-act'
+local OPENS = {monitor = 'the system monitor', gpu = 'the graphics monitor', files = 'Files', disk = 'the disk usage map',
+    network = 'network settings', power = 'power settings', settings = 'settings', usage = 'the usage page'}
 local function act(what, arg)
     if what:match('^[%a]+$') and arg:match('^[%w_%-]+$') then
         os.execute("'" .. ACT .. "' " .. what .. ' ' .. arg .. ' >/dev/null 2>&1 &')
         next_look = 0
+        if what == 'open' and OPENS[arg] then toast, toast_at = 'Opening ' .. OPENS[arg] .. '…', os.time()
+        elseif what == 'fan' or what == 'profile' then pending[what] = {want = arg, till = (T or 0) + 6} end
     end
 end
 local function region(x, y, w, h, fn, r, c)
     regions[#regions + 1] = {x = x, y = y, w = w, h = h, fn = fn, r = r or 6, c = c or CYAN}
 end
-local function button(cr, label, x, y, w, on, c, fn, h)
-    h = h or 22
-    rrect(cr, x, y, w, h, h / 2)
-    col(cr, c, on and 0.85 or 0.11); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, c, on and 1 or 0.45); cairo_stroke(cr)
-    text(cr, label, x + w / 2, y + h / 2 + 3.5, DISPLAY, 8.5, true, on and BG or TEXT, 1, 'c')
-    if GA > 0.85 then region(x, y, w, h, fn, h / 2, c) end
+-- c: filled in that colour (the one main action); without it a quiet outlined button
+local function button(cr, label, x, y, w, fn, h, c)
+    h = h or 32
+    rrect(cr, x, y, w, h, 8)
+    col(cr, c or CYAN, c and 1 or 0.12); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, 1); col(cr, c or CYAN, c and 1 or 0.45); cairo_stroke(cr)
+    text(cr, label, x + w / 2, y + h / 2 + 4.5, SANS, 12.5, true, c and BG or TEXT, 1, 'c')
+    if GA > 0.85 then region(x, y, w, h, fn, 8, c and WHITE or CYAN) end
 end
-local function bwidth(cr, label) return width_of(cr, label, DISPLAY, 8.5, true) + 24 end
+local function bwidth(cr, label) return width_of(cr, label, SANS, 12.5, true) + 28 end
+-- one of several: what = the neon-act word, now = what the machine reports
+local function choice(cr, x, y, w, opts, now, what)
+    local p = pending[what]
+    if p and (p.want == now or (T or 0) > p.till) then pending[what] = nil; p = nil end
+    local h, ow = 34, (w - 6) / #opts
+    rrect(cr, x, y, w, h, 9); col(cr, BG, 0.45); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, 1); col(cr, WHITE, 0.14); cairo_stroke(cr)
+    for i, o in ipairs(opts) do
+        local ox, on, soon = x + 3 + (i - 1) * ow, now == o[2] and not p, p and p.want == o[2]
+        if on or soon then
+            rrect(cr, ox, y + 3, ow, h - 6, 7); col(cr, CYAN, on and 0.28 or 0.10); cairo_fill_preserve(cr)
+            cairo_set_line_width(cr, 1.3); col(cr, CYAN, on and 0.95 or 0.5); cairo_stroke(cr)
+        end
+        text(cr, o[1] .. (soon and '…' or ''), ox + ow / 2, y + h / 2 + 4.5, SANS, 12.5, on, on and WHITE or TEXT, 1, 'c')
+        if GA > 0.85 then region(ox, y + 3, ow, h - 6, function() if now ~= o[2] then act(what, o[2]) end end, 7) end
+    end
+end
 
 function conky_mouse(event)
     if vis < 0.5 and event.type ~= 'mouse_leave' then return false end
@@ -418,7 +448,10 @@ function conky_mouse(event)
         mx, my = event.x or -1, event.y or -1
         for i = #regions, 1, -1 do
             local r = regions[i]
-            if inside(r.x, r.y, r.w, r.h) then r.fn(); dirty = true; return true end
+            if inside(r.x, r.y, r.w, r.h) then
+                press = {x = r.x, y = r.y, w = r.w, h = r.h, r = r.r, x0 = 0}
+                r.fn(); dirty = true; return true
+            end
         end
         if focus then pinned = pinned ~= focus and focus or nil; dirty = true end
         return true
@@ -427,30 +460,109 @@ function conky_mouse(event)
 end
 
 -- ===== pieces =====
-local function card(cr, g, title, c, right, e, name)
-    local x, y, w, h = g.x, g.y, g.w, g.h
-    rrect(cr, x, y, w, h, 12); col(cr, e > 0.5 and c or WHITE, 0.025 + 0.02 * e); cairo_fill(cr)
-    if e > 0.02 then
-        for i = 3, 1, -1 do
-            rrect(cr, x, y, w, h, 12)
-            cairo_set_line_width(cr, 1 + i * 2.5); col(cr, c, 0.05 * e); cairo_stroke(cr)
+-- small line pictures, s wide and high
+local ICON
+do
+local function path(cr, x, y, k, pts, close)
+    cairo_new_path(cr); cairo_move_to(cr, x + pts[1] * k, y + pts[2] * k)
+    for i = 3, #pts, 2 do cairo_line_to(cr, x + pts[i] * k, y + pts[i + 1] * k) end
+    if close then cairo_close_path(cr) end
+end
+local function circle(cr, x, y, r) cairo_new_path(cr); cairo_arc(cr, x, y, r, 0, 2 * math.pi) end
+local PIC = {
+    cpu = function(cr, x, y, k)
+        rrect(cr, x + 3.5 * k, y + 3.5 * k, 9 * k, 9 * k, 1.5 * k); cairo_stroke(cr)
+        rrect(cr, x + 6.5 * k, y + 6.5 * k, 3 * k, 3 * k, 0.5); cairo_fill(cr)
+        for _, p in ipairs({5.5, 10.5}) do
+            seg(cr, x + p * k, y + 1 * k, x + p * k, y + 3.5 * k); seg(cr, x + p * k, y + 12.5 * k, x + p * k, y + 15 * k)
+            seg(cr, x + 1 * k, y + p * k, x + 3.5 * k, y + p * k); seg(cr, x + 12.5 * k, y + p * k, x + 15 * k, y + p * k)
         end
-        local o = 3 + 7 * (1 - e)
-        corners(cr, x - o, y - o, w + 2 * o, h + 2 * o, 12, c, e, 2)
-    end
-    rrect(cr, x, y, w, h, 12)
-    cairo_set_line_width(cr, 1 + 0.4 * e); col(cr, c, 0.30 + 0.6 * e); cairo_stroke(cr)
-    cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1)
-    seg(cr, x + 15, y + 15, x + 15, y + 26)
-    local adv = text(cr, title, x + 24, y + 25, DISPLAY, 10.5, true, e > 0.5 and WHITE or c, 1, 'l')
-    if pinned == name then
-        rrect(cr, x + 34 + adv, y + 13, 50, 15, 7.5); col(cr, c, 0.85); cairo_fill(cr)
-        text(cr, 'PINNED', x + 59 + adv, y + 24, DISPLAY, 7, true, BG, 1, 'c')
-    end
-    if right then text(cr, right, x + w - 15, y + 25, MONO, 10.5, true, TEXT, 1, 'r') end
+    end,
+    mem = function(cr, x, y, k)
+        rrect(cr, x + 1 * k, y + 4 * k, 14 * k, 7 * k, 1.2 * k); cairo_stroke(cr)
+        for i = 0, 3 do seg(cr, x + (3.5 + i * 3) * k, y + 11 * k, x + (3.5 + i * 3) * k, y + 14 * k) end
+        for i = 0, 2 do seg(cr, x + (4.5 + i * 3.5) * k, y + 6.5 * k, x + (4.5 + i * 3.5) * k, y + 8.5 * k) end
+    end,
+    gpu = function(cr, x, y, k)
+        rrect(cr, x + 1 * k, y + 2.5 * k, 14 * k, 9 * k, 1.5 * k); cairo_stroke(cr)
+        seg(cr, x + 8 * k, y + 11.5 * k, x + 8 * k, y + 14 * k); seg(cr, x + 5 * k, y + 14 * k, x + 11 * k, y + 14 * k)
+    end,
+    temp = function(cr, x, y, k)
+        cairo_new_path(cr)
+        cairo_arc(cr, x + 8 * k, y + 11.5 * k, 3.4 * k, -math.pi * 0.28, math.pi * 1.28)
+        cairo_line_to(cr, x + 5.8 * k, y + 3.2 * k); cairo_arc(cr, x + 8 * k, y + 3.2 * k, 2.2 * k, math.pi, 2 * math.pi)
+        cairo_close_path(cr); cairo_stroke(cr)
+        circle(cr, x + 8 * k, y + 11.5 * k, 1.5 * k); cairo_fill(cr); seg(cr, x + 8 * k, y + 6 * k, x + 8 * k, y + 11 * k)
+    end,
+    apps = function(cr, x, y, k)
+        for i = 0, 1 do for j = 0, 1 do rrect(cr, x + (2 + i * 7) * k, y + (2 + j * 7) * k, 5 * k, 5 * k, 1.2 * k); cairo_stroke(cr) end end
+    end,
+    net = function(cr, x, y, k)
+        path(cr, x, y, k, {5, 2, 5, 13}); cairo_stroke(cr); path(cr, x, y, k, {2, 10, 5, 13.3, 8, 10}); cairo_stroke(cr)
+        path(cr, x, y, k, {11, 14, 11, 3}); cairo_stroke(cr); path(cr, x, y, k, {8.5, 5.5, 11, 2.7, 14, 5.5}); cairo_stroke(cr)
+    end,
+    disk = function(cr, x, y, k)
+        rrect(cr, x + 2.5 * k, y + 1.5 * k, 11 * k, 13 * k, 1.8 * k); cairo_stroke(cr)
+        circle(cr, x + 8 * k, y + 6.6 * k, 2.8 * k); cairo_stroke(cr); seg(cr, x + 5 * k, y + 12 * k, x + 7.5 * k, y + 12 * k)
+    end,
+    claude = function(cr, x, y, k)
+        for i = 0, 3 do
+            local a = i * math.pi / 4
+            seg(cr, x + (8 - 6 * math.cos(a)) * k, y + (8 - 6 * math.sin(a)) * k, x + (8 + 6 * math.cos(a)) * k, y + (8 + 6 * math.sin(a)) * k)
+        end
+    end,
+    cool = function(cr, x, y, k)
+        circle(cr, x + 8 * k, y + 8 * k, 1.5 * k); cairo_fill(cr)
+        for i = 0, 2 do
+            local a = i * 2 * math.pi / 3
+            cairo_new_path(cr); cairo_arc(cr, x + (8 + 3.8 * math.cos(a)) * k, y + (8 + 3.8 * math.sin(a)) * k, 2.7 * k, 0, 2 * math.pi); cairo_stroke(cr)
+        end
+    end,
+    power = function(cr, x, y, k) path(cr, x, y, k, {9, 1.5, 3.5, 9, 7.5, 9, 6.5, 14.5, 12.5, 6.5, 8.5, 6.5}, true); cairo_stroke(cr) end,
+    ok = function(cr, x, y, k) path(cr, x, y, k, {3, 8.5, 6.5, 12, 13, 4.5}); cairo_stroke(cr) end,
+    warn = function(cr, x, y, k)
+        path(cr, x, y, k, {8, 1.8, 15, 14, 1, 14}, true); cairo_stroke(cr)
+        seg(cr, x + 8 * k, y + 6.3 * k, x + 8 * k, y + 9.6 * k); circle(cr, x + 8 * k, y + 11.9 * k, 0.9 * k); cairo_fill(cr)
+    end,
+    open = function(cr, x, y, k) path(cr, x, y, k, {4, 6, 8, 10, 12, 6}); cairo_stroke(cr) end,
+    go = function(cr, x, y, k) path(cr, x, y, k, {6, 4, 10, 8, 6, 12}); cairo_stroke(cr) end,
+    down = function(cr, x, y, k) path(cr, x, y, k, {8, 2, 8, 13}); cairo_stroke(cr); path(cr, x, y, k, {3.5, 9, 8, 13.5, 12.5, 9}); cairo_stroke(cr) end,
+    up = function(cr, x, y, k) path(cr, x, y, k, {8, 14, 8, 3}); cairo_stroke(cr); path(cr, x, y, k, {3.5, 7, 8, 2.5, 12.5, 7}); cairo_stroke(cr) end,
+}
+ICON = function(cr, name, x, y, s, c, a, width)
+    cairo_set_line_width(cr, width or 1.6); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND)
+    col(cr, c, a); PIC[name](cr, x, y, s / 16); cairo_new_path(cr)
+end
 end
 
--- remembers a bar or ring value and moves it smoothly while somebody is looking
+local issues, state, alarm = {}, {}, {}    -- what needs attention, worst first; its colour by card / by problem
+-- dark backing (text stays readable on any wallpaper), title with picture; only the card of the main
+-- problem gets a coloured frame
+local function card(cr, g, title, icon, e, name, note)
+    local x, y, w, h = g.x, g.y, g.w, g.h
+    local main = issues[1] and issues[1].card == name and issues[1].c
+    rrect(cr, x, y, w, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
+    if main then rrect(cr, x, y, w, h, 12); col(cr, main, 0.09); cairo_fill(cr) end
+    if e > 0.02 then
+        rrect(cr, x, y, w, h, 12); col(cr, CYAN, 0.05 * e); cairo_fill(cr)
+        rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, 5); col(cr, CYAN, 0.12 * e); cairo_stroke(cr)
+    end
+    rrect(cr, x, y, w, h, 12)
+    cairo_set_line_width(cr, main and 1.6 or 1 + 0.5 * e)
+    if main then col(cr, main, 0.85) else col(cr, e > 0.02 and CYAN or WHITE, 0.13 + 0.75 * e) end
+    cairo_stroke(cr)
+    ICON(cr, icon, x + 15, y + 13, 16, state[name] or CYAN, 1)
+    local tx = x + 40 + text(cr, title, x + 40, y + 26, SANS, 14, true, TEXT, 1, 'l')
+    if pinned == name then
+        rrect(cr, tx + 12, y + 11, 104, 21, 10.5); col(cr, CYAN, 0.9); cairo_fill(cr)
+        ICON(cr, 'ok', tx + 20, y + 15, 12, BG, 1, 2)
+        text(cr, 'Kept open', tx + 38, y + 26, SANS, 11.5, true, BG, 1, 'l')
+    elseif e > 0.5 then
+        text(cr, 'click to keep open', tx + 12, y + 26, SANS, 11.5, false, SOFT, smooth((e - 0.5) * 2), 'l')
+    elseif note then text(cr, note, tx + 10, y + 26, SANS, 11.5, false, SOFT, 1 - 2 * e, 'l') end
+end
+
+-- remembers a bar value and moves it smoothly while somebody is looking
 local draws = 0
 local function moved(key, v)
     local o = meter[key]
@@ -462,43 +574,24 @@ end
 
 local function bar(cr, x, y, w, h, frac, c, mark)
     frac = clamp(frac, 0, 1)
-    rrect(cr, x, y, w, h, h / 2); col(cr, c, 0.15); cairo_fill(cr)
+    rrect(cr, x, y, w, h, h / 2); col(cr, c, 0.20); cairo_fill(cr)
     if frac > 0.004 then rrect(cr, x, y, math.max(h, w * frac), h, h / 2); col(cr, c, 1); cairo_fill(cr) end
     if mark then
-        cairo_set_line_width(cr, 2); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, WHITE, 0.9)
-        seg(cr, x + w * clamp(mark, 0, 1), y - 4, x + w * clamp(mark, 0, 1), y + h + 4)
+        local px = x + w * clamp(mark, 0, 1)
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND)
+        cairo_set_line_width(cr, 5); col(cr, BG, 0.9); seg(cr, px, y - 4, px, y + h + 4)
+        cairo_set_line_width(cr, 2); col(cr, WHITE, 1); seg(cr, px, y - 4, px, y + h + 4)
     end
-end
-
-local function ring(cr, cx, cy, r, w, pct, c, value, sub, e)
-    local a0, a1 = math.rad(135), math.rad(405)
-    local ae = a0 + (a1 - a0) * clamp(pct, 0, 100) / 100
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND)
-    cairo_set_line_width(cr, w); col(cr, c, 0.15)
-    cairo_new_path(cr); cairo_arc(cr, cx, cy, r, a0, a1); cairo_stroke(cr)
-    if pct > 0.5 then
-        for i = 4, 1, -1 do
-            cairo_set_line_width(cr, w + i * 3.2); col(cr, c, 0.045 + 0.02 * e)
-            cairo_new_path(cr); cairo_arc(cr, cx, cy, r, a0, ae); cairo_stroke(cr)
-        end
-        cairo_set_line_width(cr, w); col(cr, c, 1)
-        cairo_new_path(cr); cairo_arc(cr, cx, cy, r, a0, ae); cairo_stroke(cr)
-        cairo_set_line_width(cr, w * 0.45); col(cr, WHITE, 0.9)
-        cairo_new_path(cr); cairo_arc(cr, cx, cy, r, ae - 0.02, ae); cairo_stroke(cr)
-    end
-    text(cr, value, cx, cy + r * 0.17, DISPLAY, math.floor(r * 0.44), true, TEXT, 1, 'c')
-    if sub then text(cr, sub, cx, cy + r * 0.80, DISPLAY, 7, true, DIM, 1, 'c') end
 end
 
 -- history chart over the last five minutes, newest on the right
 local function chart(cr, x, y, w, h, series, lo, hi, e, opts)
     opts = opts or {}
     cairo_set_line_width(cr, 1)
-    local steps = h > 70 and 4 or 2
+    local steps = h > 90 and 4 or 2
     for k = 0, steps do
-        col(cr, DIM, k == 0 and 0.30 or 0.13); seg(cr, x, y + h - h * k / steps, x + w, y + h - h * k / steps)
-        if opts.fmt and e > 0.4 and h > 60 then
-            text(cr, opts.fmt(lo + (hi - lo) * k / steps), x + 3, y + h - h * k / steps + (k == steps and 10 or -3), MONO, 8, false, DIM, smooth((e - 0.4) / 0.5) * 0.9, 'l')
+        if k == 0 or h > 44 then
+            col(cr, WHITE, k == 0 and 0.22 or 0.07); seg(cr, x, y + h - h * k / steps, x + w, y + h - h * k / steps)
         end
     end
     local step = w / (HISTORY - 1)
@@ -512,52 +605,69 @@ local function chart(cr, x, y, w, h, series, lo, hi, e, opts)
             if s.fill then
                 cairo_new_path(cr); cairo_move_to(cr, px(1), y + h)
                 for i = 1, m do cairo_line_to(cr, px(i), py(v[i])) end
-                cairo_line_to(cr, px(m), y + h); cairo_close_path(cr)
-                local g = cairo_pattern_create_linear(0, y, 0, y + h)
-                cairo_pattern_add_color_stop_rgba(g, 0, c[1], c[2], c[3], 0.34 * GA)
-                cairo_pattern_add_color_stop_rgba(g, 1, c[1], c[2], c[3], 0)
-                cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g)
+                cairo_line_to(cr, px(m), y + h); cairo_close_path(cr); col(cr, c, 0.15); cairo_fill(cr)
             end
-            for pass = 1, 2 do
-                cairo_new_path(cr); cairo_move_to(cr, px(1), py(v[1]))
-                for i = 2, m do cairo_line_to(cr, px(i), py(v[i])) end
-                cairo_set_line_width(cr, pass == 1 and 5 or 1.8); col(cr, c, pass == 1 and 0.15 or 1); cairo_stroke(cr)
-            end
-            dot(cr, px(m), py(v[m]), 3, c, 1)
+            cairo_new_path(cr); cairo_move_to(cr, px(1), py(v[1]))
+            for i = 2, m do cairo_line_to(cr, px(i), py(v[i])) end
+            cairo_set_line_width(cr, 1.8); col(cr, c, 1); cairo_stroke(cr)
+            dot(cr, px(m) - 1, py(v[m]), 5, BG, 0.9); dot(cr, px(m) - 1, py(v[m]), 3.4, c, 1)
+        end
+    end
+    if opts.fmt and e > 0.4 and h > 50 then       -- the scale: its top and its middle
+        local a = smooth((e - 0.4) / 0.5)
+        for _, f in ipairs({1, 0.5}) do
+            local s = opts.fmt(lo + (hi - lo) * f)
+            local tw = width_of(cr, s, SANS, 11, false)
+            rrect(cr, x, y + h - h * f + 1, tw + 8, 15, 3); col(cr, BG, 0.6 * a); cairo_fill(cr)
+            text(cr, s, x + 4, y + h - h * f + 13, SANS, 11, false, TEXT, a, 'l')
         end
     end
     if opts.name and e > 0.97 then
         plots[#plots + 1] = {x = x, y = y, w = w, h = h, s = series, lo = lo, hi = hi, fmt = opts.read or opts.fmt,
-            who = opts.who, c = series[1][2]}
+            who = opts.who}
     end
 end
 
-local function head(cr, label, x, y) text(cr, label, x, y, DISPLAY, 7.5, true, DIM, 1, 'l') end
+local function head(cr, label, x, y, al) text(cr, label, x, y, SANS, 12, true, SOFT, 1, al or 'l') end
 local function fact(cr, label, value, x, y, w, c)
-    text(cr, label, x, y, MONO, 10, false, DIM, 1, 'l')
-    text(cr, fit(cr, value, MONO, 10.5, true, w - width_of(cr, label, MONO, 10, false) - 8), x + w, y, MONO, 10.5, true, c or TEXT, 1, 'r')
+    text(cr, label, x, y, SANS, 12, false, SOFT, 1, 'l')
+    local room = w - width_of(cr, label, SANS, 12, false) - 10
+    local v = fit(cr, value, SANS, 12, true, c and room - 18 or room)
+    local adv = text(cr, v, x + w, y, SANS, 12, true, c or TEXT, 1, 'r')
+    if c then ICON(cr, 'warn', x + w - adv - 18, y - 11, 13, c, 1) end
+end
+-- a legend key: short line in the series colour, then words in text colour
+local function key(cr, label, x, y, c)
+    cairo_set_line_width(cr, 3); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 1); seg(cr, x + 1, y - 4, x + 11, y - 4)
+    return 17 + text(cr, label, x + 17, y, SANS, 11.5, false, TEXT, 1, 'l')
 end
 local function bars_list(cr, x, y, w, items, n_max, c, f, top, step)
-    step = step or 19
+    step = step or 20
     for i = 1, math.min(n_max, #items) do
         local it = items[i]
         local yy = y + (i - 1) * step
-        local cc = it[3] or c
-        text(cr, fit(cr, it[1], MONO, 10, false, w * 0.46), x, yy, MONO, 10, false, TEXT, 1, 'l')
-        bar(cr, x + w * 0.49, yy - 6, w * 0.51 - 62, 5, it[2] / math.max(top, 0.001), cc)
-        text(cr, f(it[2]), x + w, yy, MONO, 10, true, TEXT, 1, 'r')
+        text(cr, fit(cr, it[1], SANS, 12, false, w * 0.46), x, yy, SANS, 12, false, TEXT, 1, 'l')
+        bar(cr, x + w * 0.49, yy - 7, w * 0.51 - 62, 5, it[2] / math.max(top, 0.001), it[3] or c)
+        text(cr, f(it[2]), x + w, yy, SANS, 12, true, TEXT, 1, 'r')
     end
 end
 
-local function mib(v) return v >= 1024 and string.format('%.1f GiB', v / 1024) or string.format('%.0f MiB', v) end
-local function rate(k) return k >= 1024 and string.format('%.1f MiB/s', k / 1024) or string.format('%.0f KiB/s', k) end
-local function gib(v) return string.format('%.1f GiB', v) end
+local function mib(v) return v >= 1024 and string.format('%.1f GB', v / 1024) or string.format('%.0f MB', v) end
+local function rate(k) return k >= 1024 and string.format('%.1f MB/s', k / 1024) or string.format('%.0f KB/s', k) end
+local function gib(v) return string.format('%.1f GB', v) end
 local function pct(v) return string.format('%.0f%%', v) end
+local function deg(v) return string.format('%.0f°', v) end
 local function span(s)
     s = math.max(0, math.floor(s))
-    if s >= 86400 then return string.format('%dd %dh', s // 86400, s % 86400 // 3600) end
-    if s >= 3600 then return string.format('%dh %02dm', s // 3600, s % 3600 // 60) end
-    return string.format('%dm', s // 60)
+    if s >= 86400 then return string.format('%d d %d h', s // 86400, s % 86400 // 3600) end
+    if s >= 3600 then return string.format('%d h %d min', s // 3600, s % 3600 // 60) end
+    return string.format('%d min', s // 60)
+end
+local function about(days)
+    if days < 0.9 then local h = math.max(1, math.floor(days * 24 + 0.5)); return h == 1 and 'about an hour' or string.format('about %d hours', h) end
+    if days < 1.3 then return 'about a day' end
+    if days < 1.75 then return 'about a day and a half' end
+    return string.format('about %d days', math.floor(days + 0.5))
 end
 local function stats(t)
     local lo, hi, s = math.huge, -math.huge, 0
@@ -565,124 +675,293 @@ local function stats(t)
     if #t == 0 then return 0, 0, 0 end
     return lo, hi, s / #t
 end
-local function heat(v, base) return v >= 88 and RED or (v >= 75 and YELLOW or base) end
+local function recent(t, k)                -- average of the last k samples, so one spike is not a problem
+    local s, m = 0, 0
+    for i = math.max(1, #t - k + 1), #t do s, m = s + t[i], m + 1 end
+    return m > 0 and s / m or 0
+end
 local function pairs_of(t)
     local o = {}
     for i = 1, #(t or {}) - 1, 2 do o[#o + 1] = {t[i], tonumber(t[i + 1]) or 0} end
     return o
 end
 
+-- ===== is everything fine? =====
+-- drive health as the drives report it: life left (NVMe 'percent used'), spare blocks, errors, warnings
+local function drive_state(s)
+    local life, spare, thresh = tonumber(s[2]) or -1, tonumber(s[3]) or 100, tonumber(s[4]) or 0
+    if (tonumber(s[9]) or 0) > 0 or (tonumber(s[8]) or 0) > 0 or spare < thresh then return RED, 'reports errors' end
+    if life >= 0 and life <= 20 then return AMBER, string.format('%d%% of its life left', life) end
+    return nil, life >= 0 and string.format('%d%% of its life left', life) or 'healthy'
+end
+local function disk_pace()                 -- GB added per day, days until full (or nil)
+    local x = d.diskx or {}
+    local grew, hrs = tonumber(x[3] or ''), tonumber(x[4] or '')
+    if not grew or not hrs or hrs <= 1 then return nil end
+    local perday = -grew / hrs * 24        -- the collector gives the change of free space
+    return perday, perday > 0.5 and (n.disk[2] or 0) / perday or nil, -grew, hrs
+end
+-- where a usage limit is heading: share at the reset, or seconds until it runs out
+local function forecast(p, reset, window)
+    local now = os.time()
+    if p <= 1 or reset <= now then return nil end
+    local f = clamp(1 - (reset - now) / window, 0.001, 1)
+    if f <= 0.03 then return nil end
+    local proj = p / f
+    if proj > 100 then return proj, (100 - p) / (p / (f * window)) end
+    return proj
+end
+
+local held = {}
+local function assess()
+    local list = {}
+    local function add(sev, k, card, title, sub, chip, label, fn)
+        list[#list + 1] = {sev = sev, c = sev == 2 and RED or AMBER, key = k, card = card, title = title, sub = sub, chip = chip,
+            label = label, fn = fn, rank = #list}
+    end
+    for _, s in ipairs(d.ssd or {}) do
+        local c = drive_state(s)
+        if c == RED then
+            add(2, 'drive', 'disk', 'A drive reports errors: copy your files soon', (s[1] or 'One drive') .. ' says it may fail.', 'Drive errors',
+                'Open Files', function() act('open', 'files') end)
+        end
+    end
+    local used, free = n.disk[1] or 0, n.disk[2] or 0
+    if used > 0 then
+        local perday, left, grew, hrs = disk_pace()
+        local when = left and left < 30 and ', full in ' .. about(left) or ''
+        local sub = string.format('%.0f%% of %.0f GB is used%s.', math.min(used, 99), n.disk[3] or 0,
+            grew and grew > 0.05 and string.format('; %.1f GB more than %.0f hours ago', grew, hrs) or '')
+        if used >= 95 or (used >= 85 and left and left < 3) then
+            add(2, 'disk', 'disk', string.format('Disk almost full: %.1f GB left%s', free, when), sub, 'Disk almost full', 'See what fills it',
+                function() act('open', 'disk') end)
+        elseif used >= 88 or (used >= 60 and left and left < 7) then
+            add(1, 'disk', 'disk', string.format('Disk filling up: %.0f GB left%s', free, when), sub, 'Disk filling up', 'See what fills it',
+                function() act('open', 'disk') end)
+        end
+    end
+    local hot = recent(n.h_ctemp, 5)
+    if hot >= 85 then
+        local max = d.fan and d.fan[5] == 'MAX'
+        add(hot >= 92 and 2 or 1, 'temp', 'temp', string.format('Processor hot: %.0f°', hot), 'It slows itself down near 100°. Busiest: ' ..
+            ((d.topcpu or {})[1] or '?') .. '.', 'Processor hot', not max and 'Fans to maximum' or 'See the apps',
+            max and function() sort_by, order, pinned = 'cpu', {}, 'apps' end or function() act('fan', 'MAX') end)
+    end
+    local M = n.memx
+    local avail, swap = M[3] or 99, (M[5] or 0) > 0 and (M[4] or 0) / M[5] or 0
+    local function by_memory() sort_by, order, pinned = 'ram', {}, 'apps' end
+    local big = (d.topmem or {})[1]
+    if avail < 2 then
+        add(avail < 1 and 2 or 1, 'mem', 'mem', string.format('Memory almost full: %.1f GB left', avail), big and 'The biggest app is ' .. big .. '.' or '',
+            'Memory almost full', 'Biggest apps', by_memory)
+    elseif swap > 0.97 then
+        add(1, 'swap', 'mem', 'The memory overflow (swap) is full', string.format('%.1f GB of real memory is still available. The biggest app is %s.',
+            avail, big or '?'), 'Swap is full', 'Biggest apps', by_memory)
+    end
+    local b = d.bat or {}
+    local charge = tonumber(b[1]) or 100
+    if b[2] == 'Discharging' and charge <= 25 then
+        local watts = tonumber(b[3]) or 0
+        add(charge <= 12 and 2 or 1, 'bat', 'power', string.format('Battery low: %.0f%%%s', charge,
+            watts > 0.5 and ', ' .. span((tonumber(b[6]) or 0) / watts * 3600) .. ' left' or ''), 'Plug the charger in.', 'Battery low',
+            (d.prof or {})[1] ~= 'power-saver' and 'Save power' or nil, function() act('profile', 'power-saver') end)
+    end
+    local vram = (n.gpu[2] or 0) / math.max(1, n.gpu[3] or 1)
+    if vram > 0.95 then
+        add(1, 'vram', 'gpu', string.format('Graphics memory almost full: %s left', mib((n.gpu[3] or 0) - (n.gpu[2] or 0))),
+            'Most of it is used by ' .. ((d.topgpu or {})[1] or '?') .. '.', 'Graphics memory full', 'See what uses it', function() act('open', 'gpu') end)
+    end
+    if recent(n.h_cpu, 30) > 92 then
+        add(1, 'cpu', 'cpu', 'Processor fully busy for a minute', 'Busiest: ' .. ((d.topcpu or {})[1] or '?') .. '.', 'Processor busy', 'See the apps',
+            function() sort_by, order, pinned = 'cpu', {}, 'apps' end)
+    end
+    local c = d.claude
+    if c then
+        for _, l in ipairs({{tonumber(c[3]) or -1, tonumber(c[4]) or 0, 7 * 86400, 'weekly'}, {tonumber(c[1]) or -1, tonumber(c[2]) or 0, 5 * 3600, '5-hour'}}) do
+            local _, out = forecast(l[1], l[2], l[3])
+            if l[2] > os.time() and (l[1] >= 90 or out) then
+                add(1, 'claude', 'claude', out and string.format("Claude's %s limit runs out in %s", l[4], span(out))
+                    or string.format("Claude's %s limit is %.0f%% used", l[4], l[1]),
+                    string.format('%.0f%% is used and it resets in %s.', l[1], span(l[2] - os.time())), 'Claude limit',
+                    'Open usage page', function() act('open', 'usage') end)
+                break
+            end
+        end
+    end
+    -- a problem stays for some seconds after its value goes back, so the sentence does not flicker
+    local seen = {}
+    for _, i in ipairs(list) do seen[i.key] = true; held[i.key] = {i = i, at = T} end
+    for k, h in pairs(held) do
+        if not seen[k] then if T - h.at < 8 then list[#list + 1] = h.i else held[k] = nil end end
+    end
+    table.sort(list, function(p, q) if p.sev ~= q.sev then return p.sev > q.sev end return p.rank < q.rank end)
+    issues, state, alarm = list, {}, {}
+    for i = #list, 1, -1 do state[list[i].card], alarm[list[i].key] = list[i].c, list[i].c end
+end
+
+local function draw_verdict(cr)
+    local x, y, w, h = PAD, BAND, W - 2 * PAD, 64
+    local top = issues[1]
+    local c = top and top.c or CYAN
+    rrect(cr, x, y, w, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
+    if top then rrect(cr, x, y, w, h, 12); col(cr, c, 0.13); cairo_fill(cr) end
+    rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, top and 1.4 or 1); col(cr, top and c or WHITE, top and 0.7 or 0.13); cairo_stroke(cr)
+    dot(cr, x + 38, y + h / 2, 21, c, 0.20)
+    ICON(cr, top and (top.card == 'temp' and 'temp' or 'warn') or 'ok', x + 27, y + h / 2 - (top and 12 or 11), 22, c, 1, 2.2)
+    local right = x + w - 15
+    if top then
+        if top.label then
+            local bw = bwidth(cr, top.label) + 8
+            right = right - bw
+            button(cr, top.label, right, y + 14, bw, top.fn, 36, c)
+            right = right - 12
+        end
+        local shown = math.min(#issues, 4)
+        if #issues > shown then
+            right = right - text(cr, string.format('+%d', #issues - shown), right, y + 37, SANS, 12.5, true, TEXT, 1, 'r') - 10
+        end
+        for i = shown, 2, -1 do
+            local o = issues[i]
+            local cw = width_of(cr, o.chip, SANS, 12.5, true) + 62
+            right = right - cw
+            rrect(cr, right, y + 14, cw, 36, 8); col(cr, BG, 0.4); cairo_fill_preserve(cr)
+            cairo_set_line_width(cr, 1); col(cr, o.c, 0.6); cairo_stroke(cr)
+            ICON(cr, 'warn', right + 11, y + 24, 15, o.c, 1)
+            text(cr, o.chip, right + 34, y + 36.5, SANS, 12.5, true, TEXT, 1, 'l')
+            ICON(cr, pinned == o.card and 'open' or 'go', right + cw - 23, y + 25, 14, SOFT, 1)
+            region(right, y + 14, cw, 36, function() pinned = pinned ~= o.card and o.card or nil end, 8)
+            right = right - 8
+        end
+        if shown > 1 then right = right - text(cr, 'Also', right - 4, y + 36.5, SANS, 12.5, false, SOFT, 1, 'r') - 16 end
+    end
+    local room = right - (x + 74) - 10
+    text(cr, fit(cr, top and top.title or 'All fine', SANS, 20, true, room), x + 74, y + 29, SANS, 20, true, TEXT, 1, 'l')
+    text(cr, fit(cr, top and top.sub or 'Nothing is overloaded, too hot or full.', SANS, 13, false, room), x + 74, y + 50, SANS, 13, false, SOFT, 1, 'l')
+end
+
 -- ===== row 1: the four vital signs share one frame =====
 local function vital(cr, name, g, e, o)
-    card(cr, g, o.title, o.c, o.right, e, name)
+    card(cr, g, o.title, o.icon, e, name)
     local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    local zone = mix(clamp(h * 0.44, 72, 104), 156, e)           -- ring and facts
-    local r = clamp(zone * 0.40, 27, 46)
-    local cx, cy = x + r + 8, y + 42 + r + 4
-    ring(cr, cx, cy, r, clamp(r * 0.16, 5, 8), moved(name, o.pct), o.ring or o.c, o.value, o.sub, e)
-    local lw = mix(w, math.min(w, 318), e)
-    local fx, fw = x + 2 * r + 34, lw - 2 * r - 34
-    local rows = math.min(#o.facts, math.max(3, math.floor((zone - 8) / 19)))
-    for i = 1, rows do fact(cr, o.facts[i][1], o.facts[i][2], fx, y + 58 + (i - 1) * 19, fw, o.facts[i][3]) end
-    local cty = y + 44 + zone
-    local cth = h - 44 - zone - 22
-    chart(cr, x, cty, w, cth, o.series, o.lo, o.hi, e, {fmt = o.fmt, name = name, who = o.who, read = o.read})
-    text(cr, '5 min ago', x, y + h - 7, MONO, 8.5, false, DIM, 1, 'l')
-    text(cr, o.note, x + w / 2, y + h - 7, MONO, 8.5, false, DIM, 1, 'c')
-    text(cr, 'now', x + w, y + h - 7, MONO, 8.5, false, DIM, 1, 'r')
+    local c = state[name]
+    ICON(cr, 'open', x + w - 12, y + 14, 14, SOFT, 1)
+    text(cr, o.value, x + w - 22, y + 31, SANS, 24, true, TEXT, 1, 'r')
+    local lw = mix(w, w * 0.47, e)                                -- the left part when open
+    bar(cr, x, y + 42, w, 6, moved(name, o.pct) / 100, alarm[name] or CYAN)
+    local rw = width_of(cr, o.right, SANS, 12.5, false)
+    if e < 0.5 then text(cr, o.right, x + w, y + 69, SANS, 12.5, false, SOFT, 1 - 2 * e, 'r') end
+    local lx = x
+    if c then ICON(cr, 'warn', x, y + 57, 14, c, 1); lx = x + 20 end
+    text(cr, fit(cr, o.line, SANS, 12.5, true, mix(w - rw - 14, lw, e) - (lx - x)), lx, y + 69, SANS, 12.5, true, TEXT, 1, 'l')
     local a = smooth((e - 0.35) / 0.6)
     if a > 0 then
         local old = GA; GA = GA * a
         cairo_save(cr); cairo_rectangle(cr, g.x, g.y, g.w, g.h); cairo_clip(cr)
-        o.detail(x + 342, y + 46, w - 342)
+        fact(cr, o.more, o.right, x, y + 92, lw)
+        for i, f in ipairs(o.facts) do fact(cr, f[1], f[2], x, y + 92 + i * 20, lw, f[3]) end
+        o.detail(x + lw + 28, y + 69, w - lw - 28)
         cairo_restore(cr)
         GA = old
+    end
+    local top = y + mix(80, 102 + #o.facts * 20, e)
+    local ch = y + h - 28 - top
+    if ch > 16 then
+        local old = GA; GA = GA * clamp((ch - 16) / 10, 0, 1)
+        chart(cr, x, top, lw, ch, o.series, o.lo, o.hi, e, {fmt = o.fmt, name = name, who = o.who, read = o.read})
+        GA = old
+    end
+    if h > 100 then
+        local adv = text(cr, 'Last 5 min', x, y + h - 10, SANS, 11.5, false, SOFT, 1, 'l')
+        if o.keys then
+            local kx = x + adv + 16
+            for _, k in ipairs(o.keys) do kx = kx + key(cr, k[1], kx, y + h - 10, k[2]) + 14 end
+        end
+        text(cr, o.note, x + lw, y + h - 10, SANS, 11.5, false, SOFT, 1, 'r')
     end
 end
 
 local function draw_vitals(cr, G, E)
     local lo, hi, av = stats(n.h_cpu)
     local L = n.load
-    vital(cr, 'cpu', G.cpu, E.cpu, {title = 'PROCESSOR', c = CYAN, pct = n.cpu[1], value = pct(n.cpu[1]), sub = 'BUSY',
-        right = string.format('%.1f GHz', L[4] or 0), ring = heat(n.cpu[1], CYAN),
-        facts = {{'busiest', (d.topcpu or {'-'})[1]},
-            {'queue', string.format('%.1f of %d threads', L[1] or 0, n.cpu[2] or 0), (L[1] or 0) > (n.cpu[2] or 16) and RED or nil},
-            {'programs', string.format('%d', L[6] or 0)}, {'threads', commas(L[7] or 0)},
-            {'15-min queue', string.format('%.1f', L[3] or 0)}, {'top speed', string.format('%.1f GHz', L[5] or 0)},
-            {'last 5 min', string.format('%.0f - %.0f%%', lo, hi)}},
+    local threads = n.cpu[2] or 0
+    vital(cr, 'cpu', G.cpu, E.cpu, {title = 'Processor', icon = 'cpu', pct = n.cpu[1] or 0, value = pct(n.cpu[1] or 0),
+        line = 'Busiest: ' .. ((d.topcpu or {})[1] or 'nothing'), more = 'Speed now', right = string.format('%.1f GHz', L[4] or 0),
+        facts = {{'Top speed', string.format('%.1f GHz', L[5] or 0)},
+            {'Threads in demand', string.format('%.1f of %d', L[1] or 0, threads), (L[1] or 0) > math.max(threads, 1) and AMBER or nil},
+            {'The same over 15 min', string.format('%.1f', L[3] or 0)},
+            {'Programs / threads', string.format('%d / %s', L[6] or 0, commas(L[7] or 0))},
+            {'Lowest / highest', string.format('%.0f / %.0f%%', lo, hi)}},
         series = {{n.h_cpu, CYAN, fill = true}}, lo = 0, hi = 100, fmt = pct, who = d.who_cpu,
-        note = string.format('average %.0f%%   peak %.0f%%', av, hi),
+        note = string.format('average %.0f%%, peak %.0f%%', av, hi),
         detail = function(x, y, w)
-            head(cr, 'EVERY THREAD', x, y + 4)
+            head(cr, string.format('Each of the %d threads', #n.cores), x, y)
             local cw = (w + 4) / math.max(1, #n.cores)
             for i, v in ipairs(n.cores) do
-                local bx, bh = x + (i - 1) * cw, 44
-                rrect(cr, bx, y + 12, cw - 4, bh, 3); col(cr, CYAN, 0.12); cairo_fill(cr)
+                local bx, bh = x + (i - 1) * cw, 56
+                rrect(cr, bx, y + 10, cw - 4, bh, 3); col(cr, CYAN, 0.16); cairo_fill(cr)
                 local fh = math.max(3, bh * v / 100)
-                rrect(cr, bx, y + 12 + bh - fh, cw - 4, fh, math.min(3, fh / 2)); col(cr, heat(v, CYAN), 1); cairo_fill(cr)
+                rrect(cr, bx, y + 10 + bh - fh, cw - 4, fh, math.min(3, fh / 2)); col(cr, CYAN, 1); cairo_fill(cr)
             end
-            head(cr, 'BUSIEST NOW  (100% = one thread)', x, y + 76)
+            head(cr, 'Busiest apps', x, y + 94)
+            text(cr, '100% = one thread', x + w, y + 94, SANS, 11.5, false, SOFT, 1, 'r')
             local t = pairs_of(d.topcpu)
-            bars_list(cr, x, y + 94, w, t, 4, CYAN, pct, t[1] and t[1][2] or 1, 17)
+            bars_list(cr, x, y + 117, w, t, 6, CYAN, pct, t[1] and t[1][2] or 1, 21)
         end})
 
     local M = n.memx
     local swap_full = (M[5] or 0) > 0 and (M[4] or 0) / M[5] or 0
     lo, hi, av = stats(n.h_mem)
-    vital(cr, 'mem', G.mem, E.mem, {title = 'MEMORY', c = MAGENTA, pct = n.mem[1], value = pct(n.mem[1]), sub = 'USED',
-        right = string.format('%.1f / %.1f GiB', n.mem[2] or 0, n.mem[3] or 0), ring = heat(n.mem[1], MAGENTA),
-        facts = {{'biggest', (d.topmem or {'-'})[1]}, {'available', gib(M[3] or 0), (M[3] or 9) < 2 and RED or nil},
-            {'swap', swap_full > 0.97 and 'FULL  ' .. gib(M[5]) or string.format('%.1f of %.1f GiB', M[4] or 0, M[5] or 0),
-                swap_full > 0.97 and RED or (swap_full > 0.75 and YELLOW or nil)},
-            {'file cache', gib(M[2] or 0)}, {'apps', gib(M[1] or 0)}, {'installed', gib(n.mem[3] or 0)},
-            {'last 5 min', string.format('%.0f - %.0f%%', lo, hi)}},
-        series = {{n.h_mem, MAGENTA, fill = true}}, lo = 0, hi = 100, fmt = pct, who = d.who_mem, read = pct,
-        note = string.format('average %.0f%%   peak %.0f%%', av, hi),
+    vital(cr, 'mem', G.mem, E.mem, {title = 'Memory', icon = 'mem', pct = n.mem[1] or 0, value = pct(n.mem[1] or 0),
+        line = gib(M[3] or 0) .. ' available' .. (swap_full > 0.97 and ', swap full' or ''),
+        more = 'In use', right = string.format('%.1f of %.1f GB', n.mem[2] or 0, n.mem[3] or 0),
+        facts = {{'Used by apps', gib(M[1] or 0)}, {'File cache (freed when needed)', gib(M[2] or 0)},
+            {'Overflow on disk (swap)', string.format('%.1f of %.1f GB', M[4] or 0, M[5] or 0), swap_full > 0.9 and AMBER or nil},
+            {'Biggest app', (d.topmem or {'-'})[1]}, {'Lowest / highest', string.format('%.0f / %.0f%%', lo, hi)}},
+        series = {{n.h_mem, CYAN, fill = true}}, lo = 0, hi = 100, fmt = pct, who = d.who_mem, read = pct,
+        note = string.format('average %.0f%%, peak %.0f%%', av, hi),
         detail = function(x, y, w)
-            head(cr, 'WHERE IT GOES', x, y + 4)
+            head(cr, 'Where it goes', x, y)
             local total = math.max(n.mem[3] or 1, 0.1)
-            local parts = {{M[1] or 0, MAGENTA, 'apps'}, {math.max(0, math.min(M[2] or 0, total - (M[1] or 0))), CYAN, 'cache'}}
-            rrect(cr, x, y + 12, w, 14, 7); col(cr, DIM, 0.2); cairo_fill(cr)
+            local apps, cached = M[1] or 0, math.max(0, math.min(M[2] or 0, total - (M[1] or 0)))
             local bx = x
-            for _, p in ipairs(parts) do
+            rrect(cr, x, y + 10, w, 12, 4); col(cr, WHITE, 0.14); cairo_fill(cr)
+            for _, p in ipairs({{apps, CYAN}, {cached, MAGENTA}}) do
                 local pw = w * p[1] / total
-                if pw > 4 then rrect(cr, bx, y + 12, pw - 2, 14, math.min(7, (pw - 2) / 2)); col(cr, p[2], 0.95); cairo_fill(cr) end
+                if pw > 6 then rrect(cr, bx, y + 10, pw - 2, 12, 4); col(cr, p[2], 1); cairo_fill(cr) end
                 bx = bx + pw
             end
-            local lx = x
-            for _, p in ipairs({{MAGENTA, 'apps ' .. gib(M[1] or 0)}, {CYAN, 'cache ' .. gib(M[2] or 0)}, {DIM, 'free'}}) do
-                rrect(cr, lx, y + 35, 8, 8, 2); col(cr, p[1], 1); cairo_fill(cr)
-                lx = lx + 13 + text(cr, p[2], lx + 13, y + 43, MONO, 9, false, TEXT, 1, 'l') + 14
-            end
-            head(cr, 'BIGGEST APPS', x, y + 66)
+            local kx = x + key(cr, 'apps', x, y + 42, CYAN) + 16
+            kx = kx + key(cr, 'file cache', kx, y + 42, MAGENTA) + 16
+            key(cr, 'free ' .. gib(math.max(0, total - apps - cached)), kx, y + 42, SOFT)
+            head(cr, 'Biggest apps', x, y + 76)
             local t = pairs_of(d.topmem)
-            bars_list(cr, x, y + 84, w, t, 5, MAGENTA, mib, t[1] and t[1][2] or 1, 17)
+            bars_list(cr, x, y + 99, w, t, 6, CYAN, mib, t[1] and t[1][2] or 1, 21)
         end})
 
     local X = n.gpux
     lo, hi, av = stats(n.h_gpu)
     local idle = (X[2] or 0) > 0 and (X[3] or 0) > 0 and X[2] / X[3] < 0.25
-    vital(cr, 'gpu', G.gpu, E.gpu, {title = 'GRAPHICS', c = GREEN, pct = n.gpu[1], value = pct(n.gpu[1]), sub = 'NVIDIA',
-        right = string.format('%.0f W', X[1] or 0), ring = heat(n.gpu[1], GREEN),
-        facts = {{'clock', string.format('%.0f MHz%s', X[2] or 0, idle and ' (idling)' or '')},
-            {'VRAM', string.format('%s of %s', mib(n.gpu[2] or 0), mib(n.gpu[3] or 0)), (n.gpu[2] or 0) / math.max(1, n.gpu[3] or 1) > 0.9 and RED or nil},
-            {'Radeon 780M', pct(X[5] or 0)}, {'temperature', string.format('%.0f°', n.temp[2] or 0)},
-            {'power state', (d.gpux or {})[4] or '?'}, {'top clock', string.format('%.0f MHz', X[3] or 0)},
-            {'last 5 min', string.format('%.0f - %.0f%%', lo, hi)}},
-        series = {{n.h_gpu, GREEN, fill = true, 'NVIDIA'}, {n.h_rgpu, YELLOW, 'Radeon'}}, lo = 0, hi = 100, fmt = pct,
-        note = 'NVIDIA filled, Radeon line',
+    vital(cr, 'gpu', G.gpu, E.gpu, {title = 'Graphics', icon = 'gpu', pct = n.gpu[1] or 0, value = pct(n.gpu[1] or 0),
+        line = string.format('Memory %.1f of %.1f GB', (n.gpu[2] or 0) / 1024, (n.gpu[3] or 0) / 1024), more = 'NVIDIA now',
+        right = string.format('%.0f°, %.0f W', n.temp[2] or 0, X[1] or 0),
+        facts = {{'Speed', string.format('%.0f of %.0f MHz%s', X[2] or 0, X[3] or 0, idle and ', idling' or '')},
+            {'Power state', ((d.gpux or {})[4] or '?') .. (({P0 = ' (full speed)', P8 = ' (resting)'})[(d.gpux or {})[4] or ''] or '')},
+            {'Radeon 780M (built in)', pct(X[5] or 0)},
+            {'Lowest / highest', string.format('%.0f / %.0f%%', lo, hi)}},
+        series = {{n.h_gpu, CYAN, fill = true, 'NVIDIA'}, {n.h_rgpu, MAGENTA, 'Radeon'}}, lo = 0, hi = 100, fmt = pct,
+        keys = {{'NVIDIA', CYAN}, {'Radeon', MAGENTA}}, note = E.gpu > 0.2 and '' or string.format('average %.0f%%', av),
         detail = function(x, y, w)
-            head(cr, 'GRAPHICS MEMORY', x, y + 4)
-            fact(cr, 'NVIDIA', mib(n.gpu[2] or 0) .. ' / ' .. mib(n.gpu[3] or 0), x, y + 22, w)
-            bar(cr, x, y + 28, w, 5, (n.gpu[2] or 0) / math.max(1, n.gpu[3] or 1), GREEN)
-            fact(cr, 'Radeon', mib(X[6] or 0) .. ' / ' .. mib(X[7] or 1), x, y + 52, w)
-            bar(cr, x, y + 58, w, 5, (X[6] or 0) / math.max(1, X[7] or 1), YELLOW)
-            head(cr, 'NVIDIA MEMORY BY APP', x, y + 86)
+            head(cr, 'Graphics memory', x, y)
+            fact(cr, 'NVIDIA', mib(n.gpu[2] or 0) .. ' of ' .. mib(n.gpu[3] or 0), x, y + 22, w)
+            bar(cr, x, y + 29, w, 5, (n.gpu[2] or 0) / math.max(1, n.gpu[3] or 1), state.gpu or CYAN)
+            fact(cr, 'Radeon', mib(X[6] or 0) .. ' of ' .. mib(X[7] or 1), x, y + 54, w)
+            bar(cr, x, y + 61, w, 5, (X[6] or 0) / math.max(1, X[7] or 1), MAGENTA)
+            head(cr, 'NVIDIA memory by app', x, y + 94)
             local t = pairs_of(d.topgpu)
-            bars_list(cr, x, y + 104, w, t, 2, GREEN, mib, t[1] and t[1][2] or 1, 17)
-            if #t == 0 then text(cr, 'nothing is using it', x, y + 104, MONO, 10, false, DIM, 1, 'l') end
-            local bw = bwidth(cr, 'OPEN NVTOP')
-            button(cr, 'OPEN NVTOP', x + w - bw, y + 130, bw, false, GREEN, function() act('open', 'gpu') end)
+            bars_list(cr, x, y + 117, w, t, 4, CYAN, mib, t[1] and t[1][2] or 1, 21)
+            if #t == 0 then text(cr, 'No app is using it.', x, y + 117, SANS, 12, false, SOFT, 1, 'l') end
+            local bw = bwidth(cr, 'Graphics monitor')
+            button(cr, 'Graphics monitor', x + w - bw, y + 206, bw, function() act('open', 'gpu') end)
         end})
 
     local S = pairs_of(d.sens)
@@ -692,19 +971,21 @@ local function draw_vitals(cr, G, E)
     for _, v in ipairs(n.h_ctemp) do if v >= 85 then hot = hot + SAMPLE_S end end
     local ssd = 0
     for _, s in ipairs(S) do if s[1]:match('^SSD') then ssd = math.max(ssd, s[2]) end end
-    vital(cr, 'temp', G.temp, E.temp, {title = 'TEMPERATURE', c = YELLOW, pct = n.temp[1], value = string.format('%.0f°', n.temp[1] or 0),
-        sub = 'CPU', right = string.format('peak %.0f°', hi), ring = (n.temp[1] or 0) >= 88 and RED or ((n.temp[1] or 0) >= 75 and YELLOW or GREEN),
-        facts = {{'GPU', string.format('%.0f°', n.temp[2] or 0)}, {'hottest SSD', string.format('%.0f°', ssd), ssd >= 70 and RED or nil},
-            {'above 85°', hot == 0 and 'not in 5 min' or string.format('%d s of last 5 min', hot), hot > 60 and RED or nil},
-            {'average', string.format('%.0f°', av)}, {'fans', d.fan and d.fan[5] or '?'},
-            {'fan speed', string.format('%.0f rpm', n.fan[1] or 0)}, {'lowest', string.format('%.0f°', lo)}},
-        series = {{n.h_ctemp, YELLOW, fill = true, 'CPU'}, {n.h_gtemp, GREEN, 'GPU'}}, lo = 30, hi = 100,
-        fmt = function(v) return string.format('%.0f°', v) end, note = 'CPU filled, GPU line',
+    local t0 = n.temp[1] or 0
+    local mode = ({AUTO = 'automatic', BETTER_AUTO = 'smart', MAX = 'maximum'})[d.fan and d.fan[5] or ''] or '?'
+    vital(cr, 'temp', G.temp, E.temp, {title = 'Temperature', icon = 'temp', pct = t0, value = deg(t0),
+        line = t0 >= 92 and 'Very hot' or (t0 >= 85 and 'Hot' or (t0 >= 70 and 'Warm, normal under load' or 'Normal')), more = 'Others',
+        right = string.format('graphics %.0f°, drives %.0f°', n.temp[2] or 0, ssd),
+        facts = {{'Above 85°', hot == 0 and 'not in the last 5 min' or string.format('%d s of the last 5 min', hot), hot > 60 and AMBER or nil},
+            {'Average', deg(av)}, {'Lowest / highest', string.format('%.0f° / %.0f°', lo, hi)},
+            {'Fans', string.format('%s, %.0f rpm', mode, n.fan[1] or 0)}},
+        series = {{n.h_ctemp, CYAN, fill = true, 'processor'}, {n.h_gtemp, MAGENTA, 'graphics'}}, lo = 30, hi = 100, fmt = deg,
+        keys = {{'processor', CYAN}, {'graphics', MAGENTA}}, note = E.temp > 0.2 and '' or string.format('peak %.0f°', hi),
         detail = function(x, y, w)
-            head(cr, 'EVERY SENSOR', x, y + 4)
+            head(cr, 'Every sensor', x, y)
             local t = {}
-            for i, s in ipairs(S) do t[i] = {s[1], s[2], s[2] >= 85 and RED or (s[2] >= 70 and YELLOW or GREEN)} end
-            bars_list(cr, x, y + 22, w, t, 7, GREEN, function(v) return string.format('%.0f°', v) end, 100, 19)
+            for i, s in ipairs(S) do t[i] = {s[1], s[2], s[2] >= 92 and RED or (s[2] >= 85 and AMBER or CYAN)} end
+            bars_list(cr, x, y + 23, w, t, 10, CYAN, deg, 100, 21)
         end})
 end
 
@@ -738,61 +1019,60 @@ local function apps_now()
 end
 
 local function draw_apps(cr, g, e)
-    card(cr, g, 'APPS', CYAN, nil, e, 'apps')
+    local words = {cpu = 'processor use', ram = 'memory', io = 'disk use', net = 'network use', rd = 'disk reads', wr = 'disk writes',
+        down = 'download', up = 'upload', age = 'running time', name = 'name'}
+    card(cr, g, 'Apps', 'apps', e, 'apps', 'sorted by ' .. words[sort_by])
     local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    local hint = 'sorted by ' .. ({cpu = 'processor', ram = 'memory', io = 'disk', net = 'network', rd = 'disk reads', wr = 'disk writes',
-        down = 'download', up = 'upload', age = 'age', name = 'name'})[sort_by]
-    if e < 0.9 then text(cr, hint, x + w, y + 25, MONO, 9.5, false, DIM, 1 - e, 'r') end
+    if e < 0.5 then text(cr, 'click an app to act on it', x + w, y + 26, SANS, 11.5, false, SOFT, 1 - 2 * e, 'r') end
     if e > 0.4 then
         local old = GA; GA = GA * smooth((e - 0.4) / 0.5)
-        local bw = bwidth(cr, 'SYSTEM MONITOR')
-        button(cr, 'SYSTEM MONITOR', x + w - bw, y + 9, bw, false, CYAN, function() act('open', 'monitor') end)
-        text(cr, 'click a row for actions, a heading to sort', x + w - bw - 14, y + 25, MONO, 9.5, false, DIM, 1, 'r')
+        local bw = bwidth(cr, 'System monitor')
+        button(cr, 'System monitor', x + w - bw, y + 7, bw, function() act('open', 'monitor') end, 28)
+        text(cr, 'Click an app to act on it, a heading to sort. 100% = one thread', x + w - bw - 14, y + 26, SANS, 11.5, false, SOFT, 1, 'r')
         GA = old
     end
     local list = apps_now()
-    -- columns
-    local big = e
-    -- closed: PROCESSOR MEMORY DISK NETWORK; open: disk and network split in two, then PROCS and RUNNING
-    local split = smooth((big - 0.5) * 2)
-    local c_age = x + w
-    local c_n = c_age - 78 * big
-    local c_up = c_age - 128 * big
-    local c_net = c_age - mix(0, 204, big)
-    local c_wr = c_age - mix(76, 280, big)
-    local c_io = c_age - mix(76, 356, big)
-    local c_ram = c_age - mix(152, 442, big)
-    local c_cpu = c_age - mix(238, 530, big)
-    local sx, sw = x + 206, math.max(40, c_cpu - 74 - (x + 206))
-    local hy = y + 54
-    local function column(label, key, cx, al)
-        local on = sort_by == key
-        local lw = width_of(cr, label, DISPLAY, 8, true)
-        text(cr, label, cx, hy, DISPLAY, 8, true, on and CYAN or DIM, 1, al)
+    -- closed: processor, memory, disk, network; open: disk and network split in two, then processes and running time
+    local split = smooth((e - 0.5) * 2)
+    local c_age = x + w - 4
+    local c_n = c_age - 84 * e
+    local c_up = c_age - 138 * e
+    local c_net = c_age - mix(0, 216, e)
+    local c_wr = c_age - mix(88, 294, e)
+    local c_io = c_age - mix(88, 372, e)
+    local c_ram = c_age - mix(176, 456, e)
+    local c_cpu = c_age - mix(264, 540, e)
+    local sx, sw = x + 206, math.max(40, c_cpu - 84 - (x + 206))
+    local hy = y + 56
+    local function column(label, k, cx, al)
+        local on = sort_by == k
+        local lw = width_of(cr, label, SANS, 12, true)
+        text(cr, label, cx, hy, SANS, 12, true, on and TEXT or SOFT, 1, al)
         local bx = al == 'r' and cx - lw or cx
-        if on then cairo_set_line_width(cr, 1.5); col(cr, CYAN, 0.9); seg(cr, bx, hy + 4, bx + lw, hy + 4) end
-        region(bx - 8, hy - 14, lw + 16, 22, function() sort_by = key; order = {} local f = focus; focus = nil; apps_now(); focus = f end, 6, CYAN)
+        if on then ICON(cr, 'open', al == 'r' and bx - 17 or bx + lw + 3, hy - 11, 14, CYAN, 1, 2) end
+        region(bx - 6, hy - 18, lw + 12, 27, function() sort_by = k; order = {} local f = focus; focus = nil; apps_now(); focus = f end, 6, CYAN)
     end
-    column('APP', 'name', x + 4, 'l')
-    text(cr, 'LAST 80 S', sx, hy, DISPLAY, 8, true, DIM, 1, 'l')
-    column('PROCESSOR', 'cpu', c_cpu, 'r'); column('MEMORY', 'ram', c_ram, 'r')
+    column('App', 'name', x + 4, 'l')
+    text(cr, 'Last 80 s', sx, hy, SANS, 12, true, SOFT, 1, 'l')
+    column('Processor', 'cpu', c_cpu, 'r'); column('Memory', 'ram', c_ram, 'r')
     if split < 1 then
         local old = GA; GA = GA * (1 - split)
-        column('DISK', 'io', c_io, 'r'); column('NETWORK', 'net', c_net, 'r')
+        column('Disk', 'io', c_io, 'r'); column('Network', 'net', c_net, 'r')
         GA = old
     end
     if split > 0 then
         local old = GA; GA = GA * split
-        column('READ', 'rd', c_io, 'r'); column('WRITE', 'wr', c_wr, 'r')
-        column('DOWN', 'down', c_net, 'r'); column('UP', 'up', c_up, 'r')
-        text(cr, 'PROCS', c_n, hy, DISPLAY, 8, true, DIM, 1, 'r'); column('RUNNING', 'age', c_age, 'r')
+        column('Read', 'rd', c_io, 'r'); column('Write', 'wr', c_wr, 'r')
+        column('Down', 'down', c_net, 'r'); column('Up', 'up', c_up, 'r')
+        text(cr, 'Parts', c_n, hy, SANS, 12, true, SOFT, 1, 'r'); column('Running', 'age', c_age, 'r')
         GA = old
     end
-    local top, room = y + 64, h - 64 - 8
-    local rowh = clamp(room / math.max(1, math.floor(room / 25)), 22, 30)
-    local count = math.min(#list, math.floor(room / rowh))
-    local mcpu, mram = 1, 1
-    for _, a in ipairs(list) do mcpu, mram = math.max(mcpu, a.cpu), math.max(mram, a.ram) end
+    local top, room = y + 68, h - 68 - 8
+    local rowh = 32
+    local count = math.min(#list, math.floor((room + 4) / rowh))
+    if #list == 0 then text(cr, 'No app is doing much right now.', x + 4, top + 21, SANS, 12.5, false, SOFT, 1, 'l') end
+    local most = 1
+    for _, a in ipairs(list) do most = math.max(most, a[sort_by == 'ram' and 'ram' or 'cpu']) end
     cairo_save(cr); cairo_rectangle(cr, g.x, top, g.w, room + 4); cairo_clip(cr)
     local shown = {}
     for i = 1, count do
@@ -804,65 +1084,60 @@ local function draw_apps(cr, g, e)
         if not o then o = {x = goal, goal = goal}; rowpos[a.id] = o end
         if inside_panel then tween(o, goal, frame_dt, 0.5, BETWEEN) else o.x, o.goal = goal, goal end
         local yy = top + o.x * rowh
-        local by = yy + rowh / 2 + 4
+        local by = yy + rowh / 2 + 4.5
         local sel = selected == a.id
         if sel then
-            rrect(cr, g.x + 8, yy + 1, g.w - 16, rowh - 2, 7); col(cr, CYAN, 0.16); cairo_fill_preserve(cr)
-            cairo_set_line_width(cr, 1); col(cr, CYAN, 0.8); cairo_stroke(cr)
-        elseif i % 2 == 0 then
-            rrect(cr, g.x + 8, yy + 1, g.w - 16, rowh - 2, 7); col(cr, CYAN, 0.035); cairo_fill(cr)
+            rrect(cr, g.x + 8, yy + 1, g.w - 16, rowh - 2, 7); col(cr, CYAN, 0.18); cairo_fill_preserve(cr)
+            cairo_set_line_width(cr, 1.2); col(cr, CYAN, 0.9); cairo_stroke(cr)
         end
-        local cc = a.cpu >= 200 and RED or (a.cpu >= 80 and YELLOW or CYAN)
-        dot(cr, x + 4, by - 4, 3, a.cpu >= 5 and cc or DIM, a.cpu >= 5 and 1 or 0.5)
-        text(cr, fit(cr, a.name, MONO, 11, true, 180), x + 14, by, MONO, 11, true, sel and WHITE or TEXT, 1, 'l')
+        text(cr, fit(cr, a.name, SANS, 13, true, sel and 142 or 190), x + 4, by, SANS, 13, true, sel and WHITE or TEXT, 1, 'l')
         region(g.x + 8, yy, g.w - 16, rowh, function()
             selected = selected ~= a.id and a.id or nil
             confirm = nil
         end, 7, CYAN)
         if sel then
-            local bx = sx
-            local function pill(label, c, fn)
-                local bw = bwidth(cr, label)
-                button(cr, label, bx, yy + rowh / 2 - 10, bw, confirm and confirm.id == a.id and confirm.label == label, c, fn, 20)
-                bx = bx + bw + 6
-            end
+            local bx = x + 158
             if a.can == '-' then
-                text(cr, 'part of the system: no actions', bx, by, MONO, 9.5, false, DIM, 1, 'l')
+                text(cr, fit(cr, 'Part of the system, so it stays running', SANS, 12.5, false, c_cpu - 70 - bx), bx, by, SANS, 12.5, false, TEXT, 1, 'l')
             else
                 local sure = confirm and confirm.id == a.id and T < confirm.till
-                local verb = a.can == 'restart' and 'RESTART' or 'END APP'
-                local label = sure and 'SURE? CLICK AGAIN' or verb
-                pill(label, a.can == 'restart' and YELLOW or RED, function()
+                local label = sure and (a.can == 'restart' and 'Click again to restart' or 'Click again to end it') or (a.can == 'restart' and 'Restart' or 'End app')
+                local bw = bwidth(cr, label)
+                button(cr, label, bx, yy + 3, bw, function()
                     if confirm and confirm.id == a.id and T < confirm.till then
                         act(a.can, a.id); confirm, selected = nil, nil
-                    else confirm = {id = a.id, till = T + 4, label = 'SURE? CLICK AGAIN'} end
-                end)
-                if bx + 110 < c_cpu - 60 and not sure then
-                    pill('GIVE WAY', CYAN, function() act('nice', a.id); selected = nil end)
+                    else confirm = {id = a.id, till = T + 4} end
+                end, rowh - 6, sure and RED or nil)
+                bx = bx + bw + 8
+                if not sure and bx + bwidth(cr, 'Lower priority') < c_cpu - 60 then
+                    button(cr, 'Lower priority', bx, yy + 3, bwidth(cr, 'Lower priority'), function() act('nice', a.id); selected = nil end, rowh - 6)
                 end
             end
         elseif #a.spark > 1 then
             local pk = 1
             for _, v in ipairs(a.spark) do pk = math.max(pk, v) end
-            line(cr, sx, yy + 5, sw, rowh - 10, a.spark, math.max(pk, 8), cc, true, 1.3)
+            local old = GA; GA = GA * (a.cpu >= 5 and 0.95 or 0.5)
+            line(cr, sx, yy + 7, sw, rowh - 14, a.spark, math.max(pk, 8), CYAN, false, 1.4)
+            GA = old
         end
-        text(cr, a.cpu >= 0.05 and string.format('%.1f%%', a.cpu) or '0%', c_cpu, by, MONO, 11, true, a.cpu >= 5 and cc or DIM, 1, 'r')
-        bar(cr, c_cpu - 108 + 52, yy + rowh - 4, 56, 2, moved('c' .. a.id, a.cpu) / mcpu, cc)
-        text(cr, mib(a.ram), c_ram, by, MONO, 11, true, a.ram >= 2048 and MAGENTA or TEXT, 1, 'r')
-        bar(cr, c_ram - 56, yy + rowh - 4, 56, 2, moved('m' .. a.id, a.ram) / mram, MAGENTA)
-        local function cell(v, cx, hot)
-            text(cr, v >= 1 and rate(v) or '-', cx, by, MONO, 10, false, v >= 1024 and hot or (v >= 1 and TEXT or DIM), 1, 'r')
+        local b = sort_by == 'ram' and c_ram or (sort_by == 'cpu' and c_cpu or nil)
+        text(cr, a.cpu >= 0.05 and string.format('%.1f%%', a.cpu) or '0%', c_cpu, by, SANS, 13, sort_by == 'cpu', a.cpu >= 1 and TEXT or SOFT, 1, 'r')
+        text(cr, mib(a.ram), c_ram, by, SANS, 13, sort_by == 'ram', TEXT, 1, 'r')
+        if b then bar(cr, b - 62, yy + rowh - 5, 62, 3, moved('s' .. a.id, a[sort_by]) / most, CYAN) end
+        local function cell(k, cx)
+            local v = a[k]
+            text(cr, v >= 1 and rate(v) or '–', cx, by, SANS, 12.5, sort_by == k, v >= 1 and TEXT or SOFT, 1, 'r')
         end
         if split < 1 then
             local old = GA; GA = GA * (1 - split)
-            cell(a.io, c_io, YELLOW); cell(a.net, c_net, GREEN)
+            cell('io', c_io); cell('net', c_net)
             GA = old
         end
         if split > 0 then
             local old = GA; GA = GA * split
-            cell(a.rd, c_io, YELLOW); cell(a.wr, c_wr, YELLOW); cell(a.down, c_net, GREEN); cell(a.up, c_up, GREEN)
-            text(cr, string.format('%d', a.n), c_n, by, MONO, 10, false, TEXT, 1, 'r')
-            text(cr, span(a.age), c_age, by, MONO, 10, false, TEXT, 1, 'r')
+            cell('rd', c_io); cell('wr', c_wr); cell('down', c_net); cell('up', c_up)
+            text(cr, string.format('%d', a.n), c_n, by, SANS, 12.5, false, TEXT, 1, 'r')
+            text(cr, span(a.age), c_age, by, SANS, 12.5, sort_by == 'age', TEXT, 1, 'r')
             GA = old
         end
     end
@@ -871,71 +1146,60 @@ local function draw_apps(cr, g, e)
 end
 
 -- ===== apps as the network and the disk see them =====
--- rows: {id, name, values...}; cols: {label, right edge, index, format, colour, alpha}. A click shows the app in the table.
-local function app_list(cr, x, y, w, title, rows, cols, count, extra, a, key)
-    head(cr, title, x, y)
-    for _, c in ipairs(cols) do
-        if (c[6] or 1) > 0.01 then text(cr, c[1], c[2], y, DISPLAY, 7.5, true, DIM, c[6] or 1, 'r') end
-    end
+-- rows: {id, name, values...}; cols: {label, right edge, index, format, alpha}. A click shows the app in the table.
+local function app_list(cr, x, y, w, rows, cols, count, sort)
+    head(cr, 'By app', x, y)
     local left = cols[1][2]
-    for _, c in ipairs(cols) do if (c[6] or 1) > 0.5 then left = math.min(left, c[2]) end end
-    for i = 1, math.min(#rows, count + extra) do
-        local row, yy = rows[i], y + i * 18
+    for _, c in ipairs(cols) do
+        if (c[5] or 1) > 0.01 then text(cr, c[1], c[2], y, SANS, 12, true, SOFT, c[5] or 1, 'r') end
+        if (c[5] or 1) > 0.5 then left = math.min(left, c[2]) end
+    end
+    for i = 1, math.min(#rows, math.ceil(count)) do
+        local row, yy = rows[i], y + 1 + i * 20
         local old = GA
-        if i > count then GA = GA * a end
-        if GA > 0.01 then
-            local busy = (row.rate or 0) >= 1
-            text(cr, fit(cr, row.name, MONO, 10, busy, left - 74 - x), x, yy, MONO, 10, busy, row.id and TEXT or DIM, busy and 1 or 0.8, 'l')
-            for _, c in ipairs(cols) do
-                local v = row[c[3]] or 0
-                if (c[6] or 1) > 0.01 then
-                    text(cr, v >= (c.min or 1) and c[4](v) or '-', c[2], yy, MONO, 10, false, v >= (c.min or 1) and (c.plain and TEXT or c[5]) or DIM, c[6] or 1, 'r')
-                end
-            end
-            if row.id and GA > 0.85 then
-                region(x - 6, yy - 13, w + 12, 18, function() sort_by, selected, order, confirm = key, row.id, {}, nil end, 6, cols[1][5])
-            end
+        GA = GA * clamp(count - i + 1, 0, 1)
+        text(cr, fit(cr, row.name, SANS, 12.5, false, left - 74 - x), x, yy, SANS, 12.5, false, TEXT, 1, 'l')
+        for _, c in ipairs(cols) do
+            local v = row[c[3]] or 0
+            if (c[5] or 1) > 0.01 then text(cr, v >= 1 and c[4](v) or '–', c[2], yy, SANS, 12.5, false, v >= 1 and TEXT or SOFT, c[5] or 1, 'r') end
+        end
+        if row.id and GA > 0.85 then
+            region(x - 6, yy - 15, w + 12, 20, function() sort_by, selected, order, confirm = sort, row.id, {}, nil end, 6, CYAN)
         end
         GA = old
     end
-    if #rows == 0 then text(cr, 'quiet', x, y + 18, MONO, 10, false, DIM, 1, 'l') end
+    if #rows == 0 then text(cr, 'Quiet right now.', x, y + 21, SANS, 12.5, false, SOFT, 1, 'l') end
 end
+local function list_room(y0, y1) return clamp(math.floor((y1 - y0 - 4) / 20), 0, 6) end
 
 -- ===== network =====
 local function draw_net(cr, g, e)
-    card(cr, g, 'NETWORK', GREEN, (d.net or {})[3], e, 'net')
-    local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    local half = (w - 12) / 2
-    for i, k in ipairs({{'DOWN', n.net[1] or 0, GREEN}, {'UP', n.net[2] or 0, CYAN}}) do
-        local bx = x + (i - 1) * (half + 12)
-        head(cr, k[1], bx, y + 50)
-        text(cr, rate(k[2]), bx, y + 72, DISPLAY, 15, true, k[3], 1, 'l')
-    end
-    local extra = mix(0, 104, e)
-    local cy, ch = y + 86, h - 86 - 52 - 76 - extra
-    local top = math.max(40, (select(2, stats(n.h_down))), (select(2, stats(n.h_up)))) * 1.1
-    -- down above the line, up below it
-    local up = ch * 0.4
-    chart(cr, x, cy, w, ch - up, {{n.h_down, GREEN, fill = true, 'down'}}, 0, top, e, {fmt = rate, name = 'net'})
-    local flipped = {}
-    for i, v in ipairs(n.h_up) do flipped[i] = v end
-    cairo_save(cr); cairo_translate(cr, 0, 2 * (cy + ch - up)); cairo_scale(cr, 1, -1)
-    chart(cr, x, cy + ch - up - up, w, up, {{flipped, CYAN, fill = true}}, 0, top, 0)
-    cairo_restore(cr)
-    if e > 0.97 then plots[#plots].also = {y = cy + ch - up, h = up, s = n.h_up, c = CYAN, name = 'up'} end
-    local ny = cy + ch + 18
     local N = d.netx or {}
+    card(cr, g, 'Network', 'net', e, 'net')
+    local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
     local sig = tonumber(N[2]) or 0
-    text(cr, fit(cr, N[1] ~= '' and N[1] or 'wired or offline', MONO, 10, true, w - 96), x, ny, MONO, 10, true, TEXT, 1, 'l')
-    for i = 1, 4 do
-        local bh = 4 + i * 3
-        rrect(cr, x + w - 62 + i * 8, ny - bh + 1, 5, bh, 1.5); col(cr, GREEN, sig >= i * 25 - 20 and 1 or 0.2); cairo_fill(cr)
-    end
-    text(cr, sig > 0 and pct(sig) or '', x + w, ny, MONO, 10, false, DIM, 1, 'r')
-    text(cr, fit(cr, string.format('since boot: %s down, %s up', gib(tonumber(N[5]) or 0), gib(tonumber(N[6]) or 0)), MONO, 9, false, w), x, ny + 18,
-        MONO, 9, false, DIM, 1, 'l')
+    local named = N[1] and N[1] ~= ''
     local a = smooth((e - 0.4) / 0.55)
-    -- who is using it: the three busiest, six when open
+    -- which connection, and how good
+    if e < 0.6 then
+        local old = GA; GA = GA * (1 - e / 0.6)
+        text(cr, fit(cr, named and N[1] or ((n.net[1] or 0) > 0 and 'Cable' or 'No Wi-Fi'), SANS, 12.5, false, w - 130 - (sig > 0 and 30 or 0)), x + w - (sig > 0 and 30 or 0), y + 26,
+            SANS, 12.5, false, TEXT, 1, 'r')
+        GA = old
+    end
+    if sig > 0 then
+        for i = 1, 4 do
+            local bh = 3 + i * 2.6
+            rrect(cr, x + w - 26 + i * 5.5, y + 27 - bh, 3.6, bh, 1.2); col(cr, CYAN, sig >= i * 25 - 20 and 1 or 0.25); cairo_fill(cr)
+        end
+    end
+    local half = w / 2
+    for i, k in ipairs({{'down', n.net[1] or 0, CYAN, 'Download'}, {'up', n.net[2] or 0, MAGENTA, 'Upload'}}) do
+        local bx = x + (i - 1) * half
+        ICON(cr, k[1], bx, y + 49, 18, k[3], 1, 2.2)
+        local adv = text(cr, rate(k[2]), bx + 25, y + 66, SANS, 21, true, TEXT, 1, 'l')
+        if bx + 25 + adv + 76 < x + i * half then text(cr, k[4], bx + 33 + adv, y + 66, SANS, 11.5, false, SOFT, 1, 'l') end
+    end
     local rows = {}
     for _, p in ipairs(d.napp or {}) do
         local it = {id = p[1], name = p[2], tonumber(p[3]) or 0, tonumber(p[4]) or 0, tonumber(p[5]) or 0}
@@ -946,75 +1210,70 @@ local function draw_net(cr, g, e)
     end
     local un = n.netu or {}
     if (un[1] or 0) + (un[2] or 0) >= 1 then
-        rows[#rows + 1] = {name = 'not per app (QUIC, calls, DNS)', un[1] or 0, un[2] or 0, 0, 0, rate = (un[1] or 0) + (un[2] or 0)}
+        rows[#rows + 1] = {name = 'not by app (calls, QUIC)', un[1] or 0, un[2] or 0, 0, 0, rate = (un[1] or 0) + (un[2] or 0)}
         table.sort(rows, function(p, q) if p.rate ~= q.rate then return p.rate > q.rate end return (p[4] or 0) > (q[4] or 0) end)
     end
-    local ly = ny + 40
-    app_list(cr, x, ly, w, 'BY APP', rows, {
-        {'UP', x + w, 2, rate, CYAN}, {'DOWN', x + w - 84, 1, rate, GREEN},
-        {'SINCE START', x + w - 176, 4, mib, TEXT, a, plain = true},
-        {'OPEN', x + w - 262, 3, function(v) return string.format('%.0f', v) end, TEXT, a, plain = true},
-    }, 3, 3, a, 'net')
+    local want = mix(3, 6, e)                          -- app rows, the chart gets the rest
+    local foot = mix(8, 108, e)
+    local ly = y + h - foot - want * 20 - 8
+    local cy = y + 82
+    local ch = ly - 22 - cy
+    if ch < 46 then ly, ch = cy + 16, 0 end
+    if ch > 0 then
+        local top = math.max(40, (select(2, stats(n.h_down))), (select(2, stats(n.h_up)))) * 1.1
+        local up = ch * 0.36                           -- down above the line, up below it, one scale
+        local px = (ch - up) / top
+        chart(cr, x, cy, w, ch - up, {{n.h_down, CYAN, fill = true, 'down'}}, 0, top, e, {fmt = rate, name = 'net'})
+        cairo_save(cr); cairo_rectangle(cr, x - 4, cy, w + 8, ch + 2); cairo_clip(cr)
+        cairo_translate(cr, 0, 2 * (cy + ch - up)); cairo_scale(cr, 1, -1)
+        chart(cr, x, cy + ch - up - up, w, up, {{n.h_up, MAGENTA, fill = true}}, 0, up / px, 0)
+        cairo_restore(cr)
+        if e > 0.97 then plots[#plots].also = {y = cy + ch - up, h = up, hi = up / px, s = n.h_up, c = MAGENTA, name = 'up'} end
+    end
+    app_list(cr, x, ly, w, rows, {
+        {'Up', x + w, 2, rate}, {'Down', x + w - 84, 1, rate}, {'Since login', x + w - 178, 4, mib, a},
+        {'Links', x + w - 268, 3, function(v) return string.format('%.0f', v) end, a},
+    }, ch > 0 and want or list_room(ly, y + h - 8), 'net')
     if a > 0 then
         local old = GA; GA = GA * a
-        local dy = ly + 7 * 18 + 8
-        local half2 = (w - 16) / 2
-        fact(cr, 'address', N[4] or '-', x, dy, half2); fact(cr, 'link', N[3] or '-', x, dy + 18, half2)
-        button(cr, 'NETWORK SETTINGS', x + half2 + 16, dy - 12, half2, false, GREEN, function() act('open', 'network') end)
+        local dy = y + h - 84
+        local half2 = (w - 24) / 2
+        fact(cr, named and 'Wi-Fi' or 'Connection', (named and N[1] or 'Cable') .. (sig > 0 and ', ' .. pct(sig) or ''), x, dy, half2)
+        fact(cr, 'Link speed', N[3] or '-', x, dy + 20, half2)
+        fact(cr, 'Adapter', (d.net or {})[3] or '-', x, dy + 40, half2)
+        fact(cr, 'Address', N[4] or '-', x + half2 + 24, dy, half2)
+        fact(cr, 'Since start', string.format('%s down, %s up', gib(tonumber(N[5]) or 0), gib(tonumber(N[6]) or 0)), x + half2 + 24, dy + 20, half2)
+        local bw = bwidth(cr, 'Network settings')
+        button(cr, 'Network settings', x + w - bw, dy + 34, bw, function() act('open', 'network') end)
         GA = old
     end
 end
 
 -- ===== storage =====
--- drive health as the drives report it: life left (NVMe 'percent used'), spare blocks, errors, warnings
-local function drive_state(s)
-    local life, spare, thresh = tonumber(s[2]) or -1, tonumber(s[3]) or 100, tonumber(s[4]) or 0
-    if (tonumber(s[9]) or 0) > 0 or (tonumber(s[8]) or 0) > 0 or spare < thresh then return RED, 'check it' end
-    if life >= 0 and life <= 20 then return YELLOW, string.format('%d%% life', life) end
-    return GREEN, life >= 0 and string.format('%d%% life', life) or 'healthy'
-end
 local function draw_disk(cr, g, e)
     local used = n.disk[1] or 0
-    local c = used >= 95 and RED or (used >= 88 and YELLOW or CYAN)
-    card(cr, g, 'STORAGE', c, string.format('%.0f%% full', used), e, 'disk')
+    local c = state.disk
+    card(cr, g, 'Storage', 'disk', e, 'disk')
     local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    local adv = text(cr, string.format('%.1f', n.disk[2] or 0), x, y + 74, DISPLAY, 26, true, TEXT, 1, 'l')
-    text(cr, 'GiB free', x + adv + 8, y + 74, MONO, 10.5, false, DIM, 1, 'l')
-    text(cr, string.format('of %.0f', n.disk[3] or 0), x + w, y + 74, MONO, 10.5, false, DIM, 1, 'r')
-    bar(cr, x, y + 86, w, 8, moved('disk', used) / 100, c)
-    local ch24 = tonumber((d.diskx or {})[3] or '')
-    local hrs = tonumber((d.diskx or {})[4] or '')
-    local note = 'learning how fast it fills'
-    local nc = DIM
-    if ch24 and hrs and hrs > 1 then
-        local perday = ch24 / hrs * 24
-        note = string.format('%s%.1f GiB in the last %.0f h', ch24 >= 0 and '+' or '', ch24, hrs)
-        if perday < -0.5 then note = note .. string.format(', full in %d days', math.floor((n.disk[2] or 0) / -perday)); nc = YELLOW end
+    text(cr, string.format('%.0f%% of %.0f GB used', math.min(used, 99), n.disk[3] or 0), x + w, y + 26, SANS, 12.5, false, SOFT, 1 - e, 'r')
+    local free = n.disk[2] or 0
+    local adv = text(cr, string.format(free < 100 and '%.1f GB' or '%.0f GB', free), x, y + 66, SANS, 24, true, TEXT, 1, 'l')
+    text(cr, 'left', x + adv + 8, y + 66, SANS, 13, false, SOFT, 1, 'l')
+    if e > 0.02 then text(cr, string.format('%.1f%% of %.0f GB used', used, n.disk[3] or 0), x + w, y + 66, SANS, 12.5, false, SOFT, e, 'r') end
+    bar(cr, x, y + 77, w, 8, moved('disk', used) / 100, c or CYAN)
+    local perday, left, grew, hrs = disk_pace()
+    local say = 'Learning how fast it fills'
+    if perday then
+        say = left and left < 60 and 'Full in ' .. about(left) or (grew > 0.05 and 'Filling slowly, no hurry' or (grew < -0.05 and 'Getting emptier' or 'Not filling up'))
+    end
+    local lx = x
+    if c then ICON(cr, 'warn', x, y + 95, 14, c, 1); lx = x + 20 end
+    local adv2 = text(cr, say, lx, y + 107, SANS, 12.5, true, TEXT, 1, 'l')
+    if grew then
+        local s = math.abs(grew) < 0.05 and 'no change' or string.format('%.1f GB %s in %.0f h', math.abs(grew), grew > 0 and 'more' or 'less', hrs)
+        if width_of(cr, s, SANS, 12.5, false) < w - (lx - x) - adv2 - 12 then text(cr, s, x + w, y + 107, SANS, 12.5, false, SOFT, 1, 'r') end
     end
     local drives = d.ssd or {}
-    local tagw = 0
-    if #drives > 0 then                         -- the worst drive decides the tag
-        local wc, wl, wv = GREEN, nil, 101
-        for _, s in ipairs(drives) do
-            local sc, sl = drive_state(s)
-            local rank = (sc == RED and -1) or (sc == YELLOW and 0) or (tonumber(s[2]) or 100)
-            if rank < wv then wv, wc, wl = rank, sc, sl end
-        end
-        local tag = 'health ' .. wl
-        tagw = width_of(cr, tag, MONO, 9.5, true) + 14
-        text(cr, tag, x + w, y + 112, MONO, 9.5, true, wc, 1, 'r')
-    end
-    text(cr, fit(cr, note, MONO, 9.5, false, w - tagw), x, y + 112, MONO, 9.5, false, nc, 1, 'l')
-    local hroom = #drives > 0 and (30 + 19 * #drives) or 0
-    local extra = mix(0, 100 + hroom, e)
-    local cy, chh = y + 144, h - 144 - 24 - 80 - extra
-    local top = math.max(1024, (select(2, stats(n.h_read))), (select(2, stats(n.h_write)))) * 1.1
-    text(cr, 'read ' .. rate((n.diskx or {})[1] or 0), x, y + 134, MONO, 9.5, true, CYAN, 1, 'l')
-    text(cr, 'write ' .. rate((n.diskx or {})[2] or 0), x + w, y + 134, MONO, 9.5, true, MAGENTA, 1, 'r')
-    if chh > 24 then
-        chart(cr, x, cy, w, chh, {{n.h_read, CYAN, fill = true, 'read'}, {n.h_write, MAGENTA, 'write'}}, 0, top, e, {fmt = rate, name = 'disk'})
-    end
-    text(cr, '5 min ago', x, cy + chh + 15, MONO, 8.5, false, DIM, 1, 'l'); text(cr, 'now', x + w, cy + chh + 15, MONO, 8.5, false, DIM, 1, 'r')
     local a = smooth((e - 0.4) / 0.55)
     local rows = {}
     for _, p in ipairs(d.dapp or {}) do
@@ -1022,114 +1281,137 @@ local function draw_disk(cr, g, e)
         it.rate = it[1] + it[2]
         rows[#rows + 1] = it
     end
-    local dy = cy + chh + 38
-    app_list(cr, x, dy, w, 'BY APP', rows, {
-        {'WRITE', x + w, 2, rate, MAGENTA}, {'READ', x + w - 84, 1, rate, CYAN},
-        {'WRITTEN', x + w - 176, 4, mib, TEXT, a, plain = true}, {'READ IN ALL', x + w - 262, 3, mib, TEXT, a, plain = true},
-    }, 3, 3, a, 'io')
+    local want = mix(3, 6, e)
+    local foot = mix(8, 32 + (#drives > 0 and 26 + 20 * #drives or 0) + 26, e)
+    local ly = y + h - foot - want * 20 - 8
+    local cy = y + 142
+    local ch = ly - 22 - cy
+    if ch >= 26 then
+        local kx = x + key(cr, 'read ' .. rate((n.diskx or {})[1] or 0), x, y + 131, CYAN) + 16
+        key(cr, 'write ' .. rate((n.diskx or {})[2] or 0), kx, y + 131, MAGENTA)
+        text(cr, 'last 5 min', x + w, y + 131, SANS, 11.5, false, SOFT, 1, 'r')
+        local top = math.max(1024, (select(2, stats(n.h_read))), (select(2, stats(n.h_write)))) * 1.1
+        chart(cr, x, cy, w, ch, {{n.h_read, CYAN, fill = true, 'read'}, {n.h_write, MAGENTA, 'write'}}, 0, top, e, {fmt = rate, name = 'disk'})
+    else ly, ch = y + 133, 0 end
+    app_list(cr, x, ly, w, rows, {
+        {'Write', x + w, 2, rate}, {'Read', x + w - 84, 1, rate},
+        {'Written in all', x + w - 168, 4, mib, a}, {'Read in all', x + w - 268, 3, mib, a},
+    }, ch > 0 and want or list_room(ly, y + h - 8), 'io')
     if a > 0 then
         local old = GA; GA = GA * a
-        local bw = (w - 8) / 2
-        local by2 = dy + 6 * 18 + 14
-        button(cr, 'FILES', x, by2, bw, false, CYAN, function() act('open', 'files') end)
-        button(cr, 'WHAT FILLS IT', x + bw + 8, by2, bw, false, c, function() act('open', 'disk') end)
-        local hy = by2 + 46
-        if #drives > 0 then text(cr, 'DRIVE HEALTH', x, hy, MONO, 8.5, true, DIM, 1, 'l') end
+        local dy = y + h - foot + 20
         for i, s in ipairs(drives) do
+            if i == 1 then head(cr, 'Drive health', x, dy) end
             local sc, sl = drive_state(s)
             local parts = {sl}
-            if (tonumber(s[5]) or 0) > 0 then parts[#parts + 1] = string.format('%.0f°C', tonumber(s[5])) end
+            if (tonumber(s[5]) or 0) > 0 then parts[#parts + 1] = string.format('%.0f°', tonumber(s[5])) end
             if (tonumber(s[7]) or -1) >= 0 then parts[#parts + 1] = string.format('%.1f TB written', tonumber(s[7])) end
-            parts[#parts + 1] = string.format('%s h on', s[6] or '?')
-            fact(cr, (s[1] or 'drive') .. (s[11] == '1' and ' (system)' or ''), table.concat(parts, ' · '), x, hy + 19 * i, w, sc)
+            parts[#parts + 1] = string.format('on for %s h', s[6] or '?')
+            fact(cr, (s[1] or 'Drive') .. (s[11] == '1' and ' (system)' or ''), table.concat(parts, ', '), x, dy + 20 * i, w, sc)
         end
+        GA = old * smooth((e - 0.85) / 0.15)        -- the buttons come last, when the list above has its place
+        local bw = bwidth(cr, 'What fills it')
+        button(cr, 'What fills it', x + w - bw, y + h - 40, bw, function() act('open', 'disk') end, 30)
+        local bw2 = bwidth(cr, 'Files')
+        button(cr, 'Files', x + w - bw - bw2 - 8, y + h - 40, bw2, function() act('open', 'files') end, 30)
         GA = old
     end
 end
 
 -- ===== Claude usage, with pace =====
-local function limit(cr, x, y, w, label, p, reset, window, fmtd)
+local function limit(cr, x, y, w, label, p, reset, window, fmtd, e)
     p, reset = tonumber(p) or -1, tonumber(reset) or 0
     local now = os.time()
     local gone = reset > 0 and reset <= now
     if gone then p = 0 end
-    local cc = p >= 90 and RED or (p >= 70 and YELLOW or CYAN)
     head(cr, label, x, y)
-    local adv = text(cr, p < 0 and '--' or pct(p), x, y + 34, DISPLAY, 25, true, cc, 1, 'l')
-    text(cr, 'used', x + adv + 8, y + 34, MONO, 10, false, DIM, 1, 'l')
-    local right, say, sc = 'no reset time', '', DIM
-    local mark
-    if gone then right = 'window has reset'
-    elseif reset > now then
-        right = 'resets in ' .. span(reset - now)
-        local f = clamp(1 - (reset - now) / window, 0.001, 1)
-        mark = f
-        if p > 1 and f > 0.03 then
-            local proj = p / f
-            if proj > 100 then
-                local left = (100 - p) / (p / (f * window))
-                say, sc = 'at this pace it runs out in ' .. span(left), RED
-            else say, sc = string.format('on course for %.0f%% at the reset', proj), proj > 85 and YELLOW or GREEN end
-        end
-    end
-    text(cr, right, x + w, y + 18, MONO, 10.5, true, TEXT, 1, 'r')
-    if reset > now then text(cr, os.date(fmtd, reset), x + w, y + 34, MONO, 9.5, false, DIM, 1, 'r') end
-    bar(cr, x, y + 48, w, 8, moved('cl' .. label, math.max(0, p)) / 100, cc, mark)
-    text(cr, fit(cr, say, MONO, 9.5, false, w), x, y + 75, MONO, 9.5, false, sc, 1, 'l')
-end
-
-local function draw_claude(cr, g, e)
-    local c = d.claude
-    card(cr, g, 'CLAUDE USAGE', ORANGE, c and c[5] or nil, e, 'claude')
-    local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    if not c then
-        text(cr, 'waiting for a Claude Code session to report usage', x, y + 70, MONO, 11, false, DIM, 1, 'l')
+    if p < 0 then                                     -- a window exists only after its first message
+        text(cr, 'Not started', x, y + 28, SANS, 16, true, TEXT, 1, 'l')
+        bar(cr, x, y + 40, w, 8, 0, CYAN)
+        text(cr, 'Starts with your next message', x, y + 68, SANS, 12.5, false, SOFT, 1, 'l')
         return
     end
-    local cw = (w - 2 * 26) / 3
-    limit(cr, x, y + 56, cw, '5-HOUR SESSION', c[1], c[2], 5 * 3600, 'at %H:%M')
-    limit(cr, x + cw + 26, y + 56, cw, 'WEEK, ALL MODELS', c[3], c[4], 7 * 86400, '%a %d %b, %H:%M')
-    local x3 = x + 2 * (cw + 26)
-    head(cr, 'THIS SESSION', x3, y + 56)
+    local proj, out = forecast(p, reset, window)
+    local c = (p >= 90 or out) and AMBER or nil
+    local adv = text(cr, pct(p), x, y + 30, SANS, 24, true, TEXT, 1, 'l')
+    text(cr, 'used', x + adv + 7, y + 30, SANS, 12.5, false, SOFT, 1, 'l')
+    local mark = reset > now and clamp(1 - (reset - now) / window, 0.001, 1) or nil
+    if reset > now then
+        text(cr, 'resets in ' .. span(reset - now), x + w, y + 30, SANS, 12.5, false, TEXT, 1, 'r')
+        text(cr, os.date(fmtd, reset), x + w, y + 12, SANS, 12, false, SOFT, e, 'r')
+    end
+    bar(cr, x, y + 40, w, 8, moved('cl' .. label, p) / 100, c or CYAN, mark)
+    local say = gone and 'Has just been reset' or (out and 'At this pace it runs out in ' .. span(out))
+        or (proj and string.format('Lasts: about %.0f%% at the reset', proj)) or 'Too early for a forecast'
+    local lx = x
+    if c then ICON(cr, 'warn', x, y + 56, 14, c, 1); lx = x + 20 end
+    text(cr, fit(cr, say, SANS, 12.5, c ~= nil, w - (lx - x)), lx, y + 68, SANS, 12.5, c ~= nil, TEXT, 1, 'l')
+end
+local function draw_claude(cr, g, e)
+    local c = d.claude
+    card(cr, g, 'Claude usage', 'claude', e, 'claude', c and c[5] or nil)
+    local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
+    if not c then
+        text(cr, 'No usage numbers yet', x, y + 66, SANS, 16, true, TEXT, 1, 'l')
+        text(cr, 'They appear here as soon as a Claude Code session is open in a terminal.', x, y + 90, SANS, 12.5, false, SOFT, 1, 'l')
+        return
+    end
+    if e > 0.5 then text(cr, c[5] or '', x + w, y + 26, SANS, 12.5, false, SOFT, (e - 0.5) * 2, 'r') end
+    local cw = (w - 2 * 34) / 3
+    local y0 = y
+    y = y + clamp(h - 132, -6, 0)                     -- a squeezed card moves its numbers up a little
+    limit(cr, x, y + 52, cw, '5-hour limit', c[1], c[2], 5 * 3600, 'at %H:%M', e)
+    limit(cr, x + cw + 34, y + 52, cw, 'Weekly limit, all models', c[3], c[4], 7 * 86400, '%a %d %b, %H:%M', e)
+    local x3 = x + 2 * (cw + 34)
+    head(cr, 'This conversation', x3, y + 52)
     local ctx = tonumber(c[6]) or 0
-    fact(cr, 'context used', pct(ctx), x3, y + 78, cw, ctx >= 80 and YELLOW or MAGENTA)
-    bar(cr, x3, y + 86, cw, 5, moved('ctx', ctx) / 100, MAGENTA)
-    fact(cr, 'cost at API rates', string.format('$%.2f', tonumber(c[7]) or 0), x3, y + 112, cw, GREEN)
+    local adv = text(cr, pct(ctx), x3, y + 82, SANS, 24, true, TEXT, 1, 'l')
+    text(cr, 'of its memory used', x3 + adv + 7, y + 82, SANS, 12.5, false, SOFT, 1, 'l')
+    bar(cr, x3, y + 92, cw, 8, moved('ctx', ctx) / 100, CYAN)
     local age = os.time() - (tonumber(c[8]) or os.time())
-    fact(cr, 'reported', age < 90 and 'live' or span(age) .. ' ago', x3, y + 131, cw, age > 3600 and YELLOW or nil)
-    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 236) / 60))
+    local cost = string.format('$%.2f', tonumber(c[7]) or 0)
+    local adv2 = text(cr, cost, x3, y + 120, SANS, 12.5, true, TEXT, 1, 'l')
+    text(cr, 'at API prices', x3 + adv2 + 6, y + 120, SANS, 12.5, false, SOFT, 1, 'l')
+    text(cr, age < 90 and 'live' or span(age) .. ' ago', x3 + cw, y + 120, SANS, 12.5, false, age > 3600 and TEXT or SOFT, 1, 'r')
+    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 250) / 60))
+    y = y0
     local by = y + 148
-    if h > 176 then
+    if h > 170 then
         local old = GA; GA = GA * (1 - a * 0.999)
-        text(cr, 'white mark = where an even pace would be', x, y + h - 14, MONO, 9, false, DIM, 1, 'l')
+        bar(cr, x + 1, y + h - 22, 2, 8, 0, WHITE); col(cr, WHITE, 1); cairo_set_line_width(cr, 2); seg(cr, x + 2, y + h - 25, x + 2, y + h - 14)
+        text(cr, 'The white mark is where an even pace would be now.', x + 12, y + h - 15, SANS, 11.5, false, SOFT, 1, 'l')
         GA = old
     end
     if a > 0 then
         local old = GA; GA = GA * a
-        local bw = bwidth(cr, 'OPEN USAGE PAGE')
-        button(cr, 'OPEN USAGE PAGE', x + w - bw, by + 4, bw, false, ORANGE, function() act('open', 'usage') end)
-        head(cr, 'LAST 24 HOURS', x, by + 16)
-        rrect(cr, x + 112, by + 8, 8, 8, 2); col(cr, GREEN, 1); cairo_fill(cr)
-        local ad = text(cr, '5-hour', x + 125, by + 16, MONO, 9, false, TEXT, 1, 'l')
-        rrect(cr, x + 138 + ad, by + 8, 8, 8, 2); col(cr, ORANGE, 1); cairo_fill(cr)
-        text(cr, 'week', x + 151 + ad, by + 16, MONO, 9, false, TEXT, 1, 'l')
-        local cy, ch = by + 34, h - (by - y) - 34 - 22
+        local bw = bwidth(cr, 'Open usage page')
+        button(cr, 'Open usage page', x + w - bw, by - 4, bw, function() act('open', 'usage') end)
+        head(cr, 'Last 24 hours', x, by + 16)
+        local kx = x + 104
+        kx = kx + key(cr, '5-hour limit', kx, by + 16, CYAN) + 18
+        key(cr, 'weekly limit', kx, by + 16, MAGENTA)
+        local cy, ch = by + 36, h - (by - y) - 36 - 28
         local tt, a5, aw = n.cl_t or {}, n.cl_5 or {}, n.cl_w or {}
         if #tt > 2 and ch > 20 then
             local t0, t1 = tt[1], tt[#tt]
-            for k = 0, 2 do cairo_set_line_width(cr, 1); col(cr, DIM, 0.15); seg(cr, x, cy + ch * k / 2, x + w, cy + ch * k / 2) end
-            for _, s in ipairs({{aw, ORANGE}, {a5, GREEN}}) do
+            local lab = width_of(cr, '100%', SANS, 11, false) + 8
+            local gx, gw = x + lab, w - lab
+            for k = 0, 2 do
+                cairo_set_line_width(cr, 1); col(cr, WHITE, k == 2 and 0.22 or 0.08); seg(cr, gx, cy + ch * k / 2, gx + gw, cy + ch * k / 2)
+                text(cr, pct(100 - 50 * k), gx - 8, cy + ch * k / 2 + 4, SANS, 11, false, SOFT, 1, 'r')
+            end
+            for _, s in ipairs({{aw, MAGENTA}, {a5, CYAN}}) do
                 cairo_new_path(cr)
                 for i, t in ipairs(tt) do
-                    local px, py = x + w * (t - t0) / math.max(1, t1 - t0), cy + ch - ch * clamp((s[1][i] or 0) / 100, 0, 1)
+                    local px, py = gx + gw * (t - t0) / math.max(1, t1 - t0), cy + ch - ch * clamp((s[1][i] or 0) / 100, 0, 1)
                     if i == 1 then cairo_move_to(cr, px, py) else cairo_line_to(cr, px, py) end
                 end
-                cairo_set_line_width(cr, 2); col(cr, s[2], 1); cairo_stroke(cr)
+                cairo_set_line_width(cr, 2); cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND); col(cr, s[2], 1); cairo_stroke(cr)
             end
-            text(cr, os.date('%a %H:%M', math.floor(t0)), x, y + h - 8, MONO, 8.5, false, DIM, 1, 'l')
-            text(cr, 'now', x + w, y + h - 8, MONO, 8.5, false, DIM, 1, 'r')
+            text(cr, os.date('%a %H:%M', math.floor(t0)), gx, y + h - 10, SANS, 11.5, false, SOFT, 1, 'l')
+            text(cr, 'now', x + w, y + h - 10, SANS, 11.5, false, SOFT, 1, 'r')
         else
-            text(cr, 'the history starts building now and shows here after a few minutes', x, cy + 22, MONO, 10, false, DIM, 1, 'l')
+            text(cr, 'The history starts now and shows here after a few minutes.', x, cy + 22, SANS, 12.5, false, SOFT, 1, 'l')
         end
         GA = old
     end
@@ -1137,102 +1419,108 @@ end
 
 -- ===== cooling =====
 local fans_at = {}
+local FAN_SAY = {AUTO = 'The laptop decides by itself.', BETTER_AUTO = 'Follows the temperature closely.', MAX = 'Full speed all the time: coolest, loudest.'}
 local function draw_cool(cr, g, e)
     local mode = d.fan and d.fan[5] or '?'
-    card(cr, g, 'COOLING', MAGENTA, mode:lower():gsub('_', ' '), e, 'cool')
+    card(cr, g, 'Cooling', 'cool', e, 'cool')
     local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    local r = clamp(h * 0.145, 24, 34)
+    local r = clamp((h - 92) / 3.6, 17, 29)
     fans_at = {}
-    local half = w / 2
     for i = 1, 2 do
-        local cx, cy = x + (i - 1) * half + r + 4, y + 46 + r
+        local cx, cy = x + (i - 1) * w / 2 + r + 2, y + 36 + r + clamp((h - 160) / 4, 0, 8)
         local rpm, top = n.fan[i] or 0, math.max(n.fan[i + 2] or 6000, 1)
-        local c = i == 1 and MAGENTA or YELLOW
-        cairo_set_line_width(cr, 4); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, c, 0.15)
+        cairo_set_line_width(cr, 4); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND); col(cr, CYAN, 0.20)
         cairo_new_path(cr); cairo_arc(cr, cx, cy, r, 0, 2 * math.pi); cairo_stroke(cr)
-        col(cr, c, 1); cairo_new_path(cr)
+        col(cr, CYAN, 1); cairo_new_path(cr)
         cairo_arc(cr, cx, cy, r, -math.pi / 2, -math.pi / 2 + 2 * math.pi * clamp(moved('fan' .. i, rpm) / top, 0, 0.999)); cairo_stroke(cr)
-        fans_at[i] = {cx, cy, r - 7, rpm, c}
-        head(cr, 'FAN ' .. i, cx + r + 12, cy - 10)
-        text(cr, string.format('%.0f', rpm), cx + r + 12, cy + 8, DISPLAY, 14, true, TEXT, 1, 'l')
-        text(cr, string.format('%.0f%% of max', 100 * rpm / top), cx + r + 12, cy + 24, MONO, 9, false, DIM, 1, 'l')
+        fans_at[i] = {cx, cy, r - 6, rpm, CYAN}
+        local adv = text(cr, pct(100 * rpm / top), cx + r + 12, cy + 2, SANS, 17, true, TEXT, 1, 'l')
+        text(cr, 'fan ' .. i, cx + r + 18 + adv, cy + 2, SANS, 12, false, SOFT, 1, 'l')
+        text(cr, commas(rpm) .. ' rpm', cx + r + 12, cy + 19, SANS, 12, false, SOFT, 1, 'l')
     end
-    local by = y + 46 + 2 * r + 16
-    local modes = {{'AUTO', 'AUTO'}, {'SMART', 'BETTER_AUTO'}, {'MAX', 'MAX'}}
-    local bw = (w - 16) / 3
-    for i, m in ipairs(modes) do
-        button(cr, m[1], x + (i - 1) * (bw + 8), by, bw, mode == m[2], MAGENTA, function() act('fan', m[2]) end, 24)
+    choice(cr, x, y + h - 44, w,         -- always the same distance from the bottom, which never moves
+        {{'Automatic', 'AUTO'}, {'Smart', 'BETTER_AUTO'}, {'Maximum', 'MAX'}}, mode, 'fan')
+    local fy = y + h - 57
+    if h > 165 then
+        text(cr, fit(cr, FAN_SAY[mode] or 'The fan controller does not answer.', SANS, 12.5, false, w), x, fy, SANS, 12.5, false, SOFT, 1, 'l')
     end
-    local fy = by + 46
-    if fy < y + h - 4 then
-        text(cr, fit(cr, string.format('CPU %.0f°   GPU %.0f°   keyboard %s', n.temp[1] or 0, n.temp[2] or 0,
-            ((d.kbd or {'-'})[1] or '-'):lower()), MONO, 9.5, false, w), x, fy, MONO, 9.5, false, DIM, 1, 'l')
-    end
-    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 236) / 60))
+    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 250) / 60))
     if a > 0 then
         local old = GA; GA = GA * a
-        local cy, ch = fy + 14, y + h - 24 - (fy + 14)
+        local half = (w - 24) / 2
+        local dy = y + 124
+        fact(cr, 'CPU / graphics', string.format('%.0f° / %.0f°', n.temp[1] or 0, n.temp[2] or 0), x, dy, half)
+        fact(cr, 'Keyboard', ((d.kbd or {'-'})[1] or '-'):lower(), x + half + 24, dy, half)
+        local cy, ch = dy + 14, fy - 40 - (dy + 14)
         if ch > 24 then
-            local top = math.max(n.fan[3] or 6000, n.fan[4] or 6000) * 1.05
-            chart(cr, x, cy, w, ch, {{n.h_fan1, MAGENTA, fill = true, 'fan 1'}, {n.h_fan2, YELLOW, 'fan 2'}}, 0, top, e,
-                {fmt = function(v) return string.format('%.0f rpm', v) end, name = 'cool'})
-            text(cr, '5 min ago', x, y + h - 8, MONO, 8.5, false, DIM, 1, 'l'); text(cr, 'now', x + w, y + h - 8, MONO, 8.5, false, DIM, 1, 'r')
+            local top = math.ceil(math.max(n.fan[3] or 6000, n.fan[4] or 6000, 1) / 1000) * 1000
+            chart(cr, x, cy, w, ch, {{n.h_fan1, CYAN, fill = true, 'fan 1'}, {n.h_fan2, MAGENTA, 'fan 2'}}, 0, top, e,
+                {fmt = function(v) return commas(v) .. ' rpm' end, name = 'cool'})
+            local kx = x + text(cr, 'Last 5 min', x, cy + ch + 17, SANS, 11.5, false, SOFT, 1, 'l') + 16
+            kx = kx + key(cr, 'fan 1', kx, cy + ch + 17, CYAN) + 14
+            key(cr, 'fan 2', kx, cy + ch + 17, MAGENTA)
         end
         GA = old
     end
 end
 
 -- ===== power =====
+local PROFILE_SAY = {['power-saver'] = 'Slower and quieter, lasts longest.', balanced = 'Good for everyday work.', performance = 'Fastest, uses the most power.'}
 local function draw_power(cr, g, e)
     local b = d.bat or {}
     local p = tonumber(b[1]) or 0
-    local state = b[2] or '?'
-    local c = p <= 15 and RED or (p <= 35 and YELLOW or GREEN)
-    card(cr, g, 'POWER', GREEN, state:lower() == 'full' and 'plugged in, full' or state:lower(), e, 'power')
+    local status = b[2] or '?'
+    local c = state.power
+    card(cr, g, 'Power', 'power', e, 'power')
     local x, y, w, h = g.x + 15, g.y, g.w - 30, g.h
-    -- the battery itself
-    local bw, bh = 92, clamp(h * 0.19, 34, 46)
-    local by = y + 46
-    rrect(cr, x, by, bw, bh, 8); cairo_set_line_width(cr, 2); col(cr, c, 0.8); cairo_stroke(cr)
-    rrect(cr, x + bw + 3, by + bh * 0.3, 5, bh * 0.4, 2); col(cr, c, 0.8); cairo_fill(cr)
-    rrect(cr, x + 4, by + 4, math.max(8, (bw - 8) * moved('bat', p) / 100), bh - 8, 5); col(cr, c, 0.55); cairo_fill(cr)
-    text(cr, pct(p), x + bw / 2, by + bh / 2 + 5, DISPLAY, 14, true, TEXT, 1, 'c')
-    local fx, fw = x + bw + 26, w - bw - 26
-    local watts = tonumber(b[3]) or 0
-    if state == 'Discharging' and watts > 0.5 then
-        fact(cr, 'lasts', span((tonumber(b[6]) or 0) / watts * 3600), fx, by + 14, fw)
-        fact(cr, 'drawing', string.format('%.1f W', watts), fx, by + 33, fw)
+    local r = clamp((h - 92) / 3.6, 17, 29)
+    -- the battery itself, as tall as the fans beside it
+    local bw, bh, cy = 84, math.min(40, 2 * r + 2), y + 36 + r + clamp((h - 160) / 4, 0, 8)
+    local watts, full, now = tonumber(b[3]) or 0, tonumber(b[7]) or 0, tonumber(b[6]) or 0
+    local big, small
+    if not d.bat then big, small = 'No battery found', 'Running from the wall socket'
+    elseif status == 'Discharging' then
+        big = watts > 0.5 and span(now / watts * 3600) .. ' left' or 'On battery'
+        small = string.format('on battery, using %.1f W', watts)
+    elseif status == 'Charging' then
+        big = watts > 0.5 and full > now and 'Full in ' .. span((full - now) / watts * 3600) or 'Charging'
+        small = string.format('charging with %.0f W', watts)
     else
-        fact(cr, 'battery health', pct(tonumber(b[4]) or 0), fx, by + 14, fw)
-        fact(cr, 'NVIDIA draws', string.format('%.0f W', (n.gpux or {})[1] or 0), fx, by + 33, fw)
+        big = status == 'Full' and 'Plugged in, full' or 'Plugged in'
+        small = string.format('graphics chip uses %.0f W', (n.gpux or {})[1] or 0)
     end
+    rrect(cr, x + 1, cy - bh / 2, bw, bh, 8); cairo_set_line_width(cr, 2); col(cr, c or CYAN, 0.85); cairo_stroke(cr)
+    rrect(cr, x + bw + 4, cy - bh * 0.18, 4, bh * 0.36, 2); col(cr, c or CYAN, 0.85); cairo_fill(cr)
+    rrect(cr, x + 5, cy - bh / 2 + 4, math.max(8, (bw - 8) * moved('bat', p) / 100), bh - 8, 5); col(cr, c or CYAN, 0.30); cairo_fill(cr)
+    text(cr, d.bat and pct(p) or '–', x + 1 + bw / 2, cy + 6, SANS, 16, true, WHITE, 1, 'c')
+    local fx = x + bw + 24
+    text(cr, fit(cr, big, SANS, 17, true, w - bw - 24), fx, cy + 2, SANS, 17, true, TEXT, 1, 'l')
+    text(cr, fit(cr, small, SANS, 12, false, w - bw - 24), fx, cy + 19, SANS, 12, false, SOFT, 1, 'l')
     local prof = (d.prof or {})[1] or '?'
-    local py = by + bh + 22
-    local opts = {{'SAVER', 'power-saver'}, {'BALANCED', 'balanced'}, {'FULL', 'performance'}}
-    local ow = (w - 16) / 3
-    for i, o in ipairs(opts) do
-        button(cr, o[1], x + (i - 1) * (ow + 8), py, ow, prof == o[2], GREEN, function() act('profile', o[2]) end, 24)
+    choice(cr, x, y + h - 44, w, {{'Power saver', 'power-saver'}, {'Balanced', 'balanced'}, {'Full power', 'performance'}}, prof, 'profile')
+    local fy = y + h - 57
+    if h > 165 then
+        text(cr, fit(cr, PROFILE_SAY[prof] or 'Power modes are not available.', SANS, 12.5, false, w), x, fy, SANS, 12.5, false, SOFT, 1, 'l')
     end
-    if py + 46 < y + h - 4 then
-        text(cr, fit(cr, 'power profile: ' .. prof, MONO, 9.5, false, w), x, py + 46, MONO, 9.5, false, DIM, 1, 'l')
-    end
-    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 236) / 60))
+    local a = math.max(smooth((e - 0.4) / 0.55), smooth((g.h - 250) / 60))
     if a > 0 then
         local old = GA; GA = GA * a
-        local dy = py + 74
-        fact(cr, 'charge cycles', string.format('%.0f', tonumber(b[5]) or 0), x, dy, w)
-        fact(cr, 'energy stored', string.format('%.0f of %.0f Wh', tonumber(b[6]) or 0, tonumber(b[7]) or 0), x, dy + 19, w)
-        fact(cr, 'battery health', (tonumber(b[8]) or 0) > 0 and string.format('%s · holds %.0f of %.0f Wh new', pct(tonumber(b[4]) or 0),
-            tonumber(b[7]) or 0, tonumber(b[8]) or 0) or pct(tonumber(b[4]) or 0), x, dy + 38, w)
-        fact(cr, 'processor clock', string.format('%.1f of %.1f GHz', n.load[4] or 0, n.load[5] or 0), x, dy + 57, w)
-        local bw2 = bwidth(cr, 'POWER SETTINGS')
-        button(cr, 'POWER SETTINGS', x + w - bw2, dy + 70, bw2, false, GREEN, function() act('open', 'power') end)
+        local dy = y + 124
+        local design = tonumber(b[8]) or 0
+        fact(cr, 'Energy stored', string.format('%.0f of %.0f Wh', now, full), x, dy, w)
+        fact(cr, 'Battery health', pct(tonumber(b[4]) or 0) .. (design > 0 and string.format(', holds %.0f of the %.0f Wh when new', full, design) or ''), x, dy + 20, w)
+        fact(cr, 'Graphics chip uses', string.format('%.0f W', (n.gpux or {})[1] or 0), x, dy + 40, w)
+        fact(cr, 'Processor speed', string.format('%.1f of %.1f GHz', n.load[4] or 0, n.load[5] or 0), x, dy + 60, w)
+        local bw2 = bwidth(cr, 'Power settings')
+        fact(cr, 'Charge cycles', string.format('%.0f', tonumber(b[5]) or 0), x, dy + 80, w)
+        button(cr, 'Power settings', x + w - bw2, dy + 98, bw2, function() act('open', 'power') end)
         GA = old
     end
 end
 
 -- ===== header (unchanged) and footer =====
 local pulse_at, hour_at
+local toast_on = false
 local function draw_content(cr)
     regions, plots = {}, {}
     draws = draws + 1
@@ -1319,10 +1607,16 @@ local function draw_content(cr)
 
     local fresh = d and d.stamp and (now - (tonumber(d.stamp[1]) or 0) < 20)
     if not fresh then
-        text(cr, 'TELEMETRY COLLECTOR OFFLINE', W / 2, H / 2, DISPLAY, 16, true, RED, 1, 'c')
-        text(cr, 'systemctl --user start neon-deck', W / 2, H / 2 + 26, MONO, 11, false, DIM, 1, 'c')
+        local cx, cy = W / 2, H / 2 + 30
+        rrect(cr, cx - 290, cy - 90, 580, 180, 14); col(cr, BG, 0.6); cairo_fill_preserve(cr)
+        cairo_set_line_width(cr, 1.4); col(cr, AMBER, 0.8); cairo_stroke(cr)
+        ICON(cr, 'warn', cx - 13, cy - 66, 26, AMBER, 1, 2.2)
+        text(cr, d and 'The numbers have stopped arriving' or 'No numbers yet', cx, cy - 6, SANS, 20, true, TEXT, 1, 'c')
+        text(cr, 'The program that collects them (neon-deck) is not running. Start it with:', cx, cy + 24, SANS, 13, false, SOFT, 1, 'c')
+        text(cr, 'systemctl --user restart neon-deck', cx, cy + 54, MONO, 13.5, true, TEXT, 1, 'c')
         return
     end
+    draw_verdict(cr)
     local E = {}
     for k in pairs(ROW_OF) do E[k] = spr[k] and spr[k].x or 0 end
     local G = layout(E)
@@ -1331,18 +1625,22 @@ local function draw_content(cr)
     draw_claude(cr, G.claude, E.claude); draw_cool(cr, G.cool, E.cool); draw_power(cr, G.power, E.power)
 
     -- footer: facts on the left, shortcuts on the right
-    local fy = H - 16
-    local fx = x0 + 6
-    for _, f in ipairs({{'KERNEL', KERNEL}, {'COMPUTER', HOST}}) do
-        fx = fx + text(cr, f[1] .. ' ', fx, fy, DISPLAY, 8, false, DIM, 1, 'l')
-        fx = fx + text(cr, f[2], fx, fy, DISPLAY, 8, true, TEXT, 1, 'l') + 24
+    local fy = H - 42
+    rrect(cr, x0, fy, iw, 32, 9); col(cr, BG, 0.35); cairo_fill(cr)
+    local fx = x0 + 12
+    for _, f in ipairs({{'Computer', HOST}, {'Kernel', KERNEL}}) do
+        fx = fx + text(cr, f[1], fx, fy + 20.5, SANS, 12, false, SOFT, 1, 'l') + 7
+        fx = fx + text(cr, f[2], fx, fy + 20.5, SANS, 12, true, TEXT, 1, 'l') + 22
     end
     local bx = x0 + iw
-    for _, b in ipairs({{'LOCK', 'lock'}, {'SETTINGS', 'settings'}, {'FILES', 'files'}, {'SYSTEM MONITOR', 'monitor'}}) do
+    for _, b in ipairs({{'Lock', 'lock'}, {'Settings', 'settings'}, {'Files', 'files'}, {'System monitor', 'monitor'}}) do
         local bw = bwidth(cr, b[1])
         bx = bx - bw
-        button(cr, b[1], bx, fy - 14, bw, false, CYAN, function() act('open', b[2]) end, 20)
+        button(cr, b[1], bx, fy, bw, function() act('open', b[2]) end)
         bx = bx - 8
+    end
+    if not toast_on then
+        text(cr, 'Point at a card for more, click to keep it open', W / 2, fy + 20.5, SANS, 12, false, SOFT, 1, 'c')
     end
 end
 
@@ -1375,7 +1673,7 @@ local function crosshair(cr, p, dt)
     end
     if p.also then
         local v = at_q(p.also.s)
-        dot(cr, gx, p.also.y + clamp(v / p.hi, 0, 1) * p.also.h, 3.4, WHITE, 1)
+        dot(cr, gx, p.also.y + clamp(v / p.also.hi, 0, 1) * p.also.h, 3.4, WHITE, 1)
         parts[#parts + 1] = {p.also.name .. ' ' .. p.fmt(p.also.s[i] or 0) .. '   ', p.also.c}
     end
     if p.who and p.who[i] then
@@ -1383,13 +1681,13 @@ local function crosshair(cr, p, dt)
         if nm then parts[#parts + 1] = {'most: ' .. nm, TEXT} end
     end
     local total = 14
-    for _, t in ipairs(parts) do total = total + width_of(cr, t[1], MONO, 10, true) end
+    for _, t in ipairs(parts) do total = total + width_of(cr, t[1], SANS, 12, true) end
     local lx = clamp(gx - total / 2, p.x, math.max(p.x, p.x + p.w - total))
-    local ly = p.y - 24
-    rrect(cr, lx, ly, total, 20, 6); col(cr, BG, 0.96); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1); col(cr, p.c, 0.9); cairo_stroke(cr)
+    local ly = p.also and p.also.y + p.also.h - 26 or p.y - 28
+    rrect(cr, lx, ly, total, 24, 6); col(cr, BG, 0.96); cairo_fill_preserve(cr)
+    cairo_set_line_width(cr, 1); col(cr, CYAN, 0.9); cairo_stroke(cr)
     local tx = lx + 7
-    for _, t in ipairs(parts) do tx = tx + text(cr, t[1], tx, ly + 14, MONO, 10, true, t[2], 1, 'l') end
+    for _, t in ipairs(parts) do tx = tx + text(cr, t[1], tx, ly + 16.5, SANS, 12, true, t[2], 1, 'l') end
     return true
 end
 
@@ -1412,6 +1710,13 @@ local function draw_hover(cr, dt)
     if e > 0.01 and hl.c then
         rrect(cr, hl.x, hl.y.x, hl.w, hl.h, hl.r); col(cr, hl.c, 0.13 * e); cairo_fill_preserve(cr)
         cairo_set_line_width(cr, 1.3); col(cr, hl.c, 0.85 * e); cairo_stroke(cr)
+    end
+    if press then
+        press.x0 = press.x0 + dt / 0.35
+        if press.x0 >= 1 then press = nil else
+            rrect(cr, press.x, press.y, press.w, press.h, press.r); col(cr, WHITE, 0.30 * (1 - smooth(press.x0))); cairo_fill(cr)
+            moving = true
+        end
     end
     local used = false
     if not moving then
@@ -1444,15 +1749,16 @@ end
 
 local function draw_toast(cr, dt)
     local on = toast and os.time() - toast_at < 4
+    if (on or false) ~= toast_on then toast_on = on or false; dirty = true end
     local e = tween(toast_tw, on and 1 or 0, dt, 0.4, OPENING)
     if e < 0.01 or not toast then return end
-    local w = width_of(cr, toast, MONO, 12, true) + 48
-    local y = 96 + 20 * e
+    local w = width_of(cr, toast, SANS, 13.5, true) + 56
+    local y = H - 34 - 10 * e
     GA = e
-    rrect(cr, W / 2 - w / 2, y, w, 34, 17); col(cr, BG, 0.95); cairo_fill_preserve(cr)
+    rrect(cr, W / 2 - w / 2, y, w, 34, 9); col(cr, BG, 0.95); cairo_fill_preserve(cr)
     cairo_set_line_width(cr, 1.4); col(cr, CYAN, 0.9); cairo_stroke(cr)
-    dot(cr, W / 2 - w / 2 + 18, y + 17, 4, CYAN, 1)
-    text(cr, toast, W / 2 + 8, y + 21, MONO, 12, true, WHITE, 1, 'c')
+    dot(cr, W / 2 - w / 2 + 20, y + 17, 4, CYAN, 1)
+    text(cr, toast, W / 2 + 9, y + 22, SANS, 13.5, true, WHITE, 1, 'c')
     GA = 1
 end
 
@@ -1494,7 +1800,7 @@ local function look()
         local f = io.open(PATH, 'r')
         local txt = f and f:read('a') or nil
         if f then f:close() end
-        if txt and txt ~= raw then raw = txt; d, n = parse(txt); dirty = true end
+        if txt and txt ~= raw then raw = txt; d, n = parse(txt); assess(); dirty = true end
         f = io.open(RUN .. '/neon-act.txt', 'r')
         local l = f and f:read('l') or nil
         if f then f:close() end
@@ -1505,6 +1811,7 @@ local function look()
         elseif not l then act_stamp = act_stamp or '' end
     end
     if os.time() ~= second then second, dirty = os.time(), true end
+    for k, p in pairs(pending) do if T > p.till then pending[k] = nil; dirty = true end end
     if confirm and T > confirm.till then confirm, dirty = nil, true end
 end
 
@@ -1592,3 +1899,4 @@ function conky_panel()
         conky_set_update_interval(step)
     end
 end
+
