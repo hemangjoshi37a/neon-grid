@@ -2420,6 +2420,19 @@ StScrollBar {
 .menu .sm-user .user-icon, .menu .sm-user .user-icon StIcon { color: #b8f6ff; }
 .menu .appmenu-sidebar-button .appmenu-application-button-label { color: #c3c7d1; }
 .menu .appmenu-sidebar-button:hover .appmenu-application-button-label { color: #ffffff; }
+/* Window preview of the taskbar */
+.menu.gwl-preview { border: 1px solid rgba(0, 240, 255, 0.35); border-radius: 10px; box-shadow: none; }
+.menu .gwl-title { color: #d6f6ff; }
+.menu .gwl-tile:outlined .gwl-title, .menu .gwl-tile:selected .gwl-title { color: #ffffff; }
+.menu .gwl-tile:selected { background-color: rgba(0, 240, 255, 0.14); }
+.menu .gwl-status { color: #c3c7d1; }
+.menu .gwl-attention .gwl-status { color: #ffbe46; }
+.menu .gwl-close { color: #c3c7d1; }
+.menu .gwl-close:hover { color: #ffffff; background-color: rgba(0, 240, 255, 0.22); }
+.menu .gwl-close:active { background-color: rgba(0, 240, 255, 0.34); }
+.menu .gwl-mark, .menu .gwl-side-mark { background-color: #00f0ff; }
+/* denser than other menus: the preview lies over windows of any colour, often white ones */
+.menu.gwl-preview.neon-glass { background-color: rgba(6, 8, 18, 0.72); }
 /* NK-END */
 
 
