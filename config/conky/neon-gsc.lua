@@ -15,7 +15,7 @@ local CACHE = os.getenv('HOME') .. '/.cache/neon-grid/'
 local RANGES = {28, 60, 90, 365}
 local WEEKLY = 120          -- longer ranges are drawn per week
 local GAP_X, GAP_Y = 22, 24 -- gap_x and gap_y of neon-gsc.conf (for the glass)
-local GLASS_TINT = 0.58     -- how much of the background colour lies over the glass
+local GLASS_TINT = 0.80     -- how much of the background colour lies over the glass
 local FAST, IDLE = 1 / 75, 1 / 25   -- seconds per frame while something moves / while the pointer is on the board
 local REST = 1                       -- pointer elsewhere: one frame a second (screen sharing has to send every frame);
                                      -- a pointer event switches to FAST at once
@@ -37,8 +37,7 @@ local BG      = {0.031, 0.039, 0.078}
 local WHITE   = {1, 1, 1}
 local AMBER   = {1.00, 0.74, 0.20}
 local SOFT    = {0.66, 0.70, 0.80}   -- quiet text: DIM lifted further
-local CARD_TINT = 0.50               -- background colour behind each card, on top of the glass: keeps 4.5:1 on bright wallpapers
-local SANS, MONO, DISPLAY = 'Noto Sans', 'JetBrains Mono', 'Orbitron'
+local SANS, MONO = 'Neon Sans', 'JetBrains Mono'
 -- one shared object: conky never frees these, so making one per text draw leaks GiBs a day
 local EXT = cairo_text_extents_t:create()
 
@@ -158,6 +157,7 @@ end
 -- ===== text (sizes are remembered: measuring is the slow part) =====
 local widths, fits, n_memo = {}, {}, 0
 local function width_of(cr, s, face, size, bold)
+    if size >= 18 and face == SANS then face = 'Neon Sans Display' end
     local k = face .. size .. (bold and 'b' or 'n') .. s
     local w = widths[k]
     if w then return w end
@@ -174,6 +174,7 @@ end
 
 -- draws text; returns its advance width. align: 'l', 'r', 'c'
 local function text(cr, s, x, y, face, size, bold, c, a, align)
+    if size >= 18 and face == SANS then face = 'Neon Sans Display' end
     local adv = width_of(cr, s, face, size, bold)
     if (a or 1) * GA < 0.01 then return adv end
     cairo_select_font_face(cr, face, CAIRO_FONT_SLANT_NORMAL,
@@ -220,18 +221,6 @@ local function seg(cr, x1, y1, x2, y2)
     cairo_new_path(cr); cairo_move_to(cr, x1, y1); cairo_line_to(cr, x2, y2); cairo_stroke(cr)
 end
 
-local function corners(cr, x, y, w, h, L, c, a, width)
-    cairo_set_line_width(cr, width); cairo_set_line_cap(cr, CAIRO_LINE_CAP_SQUARE); col(cr, c, a)
-    for _, p in ipairs({
-        {x, y + L, x, y, x + L, y}, {x + w - L, y, x + w, y, x + w, y + L},
-        {x + w, y + h - L, x + w, y + h, x + w - L, y + h}, {x + L, y + h, x, y + h, x, y + h - L},
-    }) do
-        cairo_new_path(cr)
-        cairo_move_to(cr, p[1], p[2]); cairo_line_to(cr, p[3], p[4]); cairo_line_to(cr, p[5], p[6])
-        cairo_stroke(cr)
-    end
-end
-
 local function dot(cr, x, y, r, c, a)
     cairo_new_path(cr); cairo_arc(cr, x, y, r, 0, 2 * math.pi); col(cr, c, a); cairo_fill(cr)
 end
@@ -265,12 +254,72 @@ ICON = function(cr, name, x, y, size, c, a, width)
 end
 end
 
+local W, H = 1000, 1508
+local glass_img, screen, glass_stamp
+local function load_glass(head)
+    local f = io.open(CACHE .. 'screens.txt', 'r')     -- xrandr --listmonitors, written by start.sh
+    if f then
+        for l in f:lines() do
+            local n, w, h, x, y = l:match('^%s*(%d+):%s+%S+%s+(%d+)/%d+x(%d+)/%d+%+(%d+)%+(%d+)')
+            if n and tonumber(n) == head then screen = {w = tonumber(w), h = tonumber(h), x = tonumber(x), y = tonumber(y)} end
+        end
+        f:close()
+    end
+    f = io.open(CACHE .. 'glass.png', 'rb')
+    local size = f and f:seek('end') or 0
+    if f then f:close() end
+    if size == glass_stamp then return false end
+    glass_stamp = size
+    if glass_img then cairo_surface_destroy(glass_img) end
+    glass_img = size > 0 and cairo_image_surface_create_from_png(CACHE .. 'glass.png') or nil
+    return true
+end
+-- one glass tile: the blurred wallpaper, one even tint, light from above on its rim. Every card is one of
+-- these and nothing lies behind them, so no box ever sits inside another. hot 0..1; main: colour of a problem
+-- The tinted glass is prepared once for the whole window; a tile only cuts its piece out of it.
+local sheet, sheet_key
+local function tile(cr, x, y, w, h, r, hot, main)
+    local ok = glass_img and cairo_surface_status(glass_img) == CAIRO_STATUS_SUCCESS and screen
+    local key = table.concat({ok and glass_stamp or 0, W, H, BG[1], BG[2], BG[3], CYAN[1], CYAN[2], CYAN[3]}, ' ')
+    if key ~= sheet_key then
+        sheet_key = key
+        if sheet then cairo_surface_destroy(sheet) end
+        sheet = cairo_surface_create_similar(cairo_get_target(cr), CAIRO_CONTENT_COLOR_ALPHA, W + 2 * PAD, H + 2 * PAD)
+        local c = cairo_create(sheet)
+        if ok then
+            local iw, ih = cairo_image_surface_get_width(glass_img), cairo_image_surface_get_height(glass_img)
+            local k = math.max(screen.w / iw, screen.h / ih)
+            cairo_save(c)
+            cairo_translate(c, (screen.w - iw * k) / 2 - GAP_X, (screen.h - ih * k) / 2 - GAP_Y)
+            cairo_scale(c, k, k)
+            cairo_set_source_surface(c, glass_img, 0, 0); cairo_paint(c)
+            cairo_restore(c)
+        end
+        local low = math.min(CYAN[1], CYAN[2], CYAN[3]) * 0.75          -- deep, in the hue of the wallpaper, never grey
+        cairo_set_source_rgba(c, BG[1] * 0.6 + (CYAN[1] - low) * 0.16, BG[2] * 0.6 + (CYAN[2] - low) * 0.16,
+            BG[3] * 0.6 + (CYAN[3] - low) * 0.16, ok and GLASS_TINT or 0.90)
+        cairo_paint(c)
+        cairo_destroy(c)
+    end
+    rrect(cr, x, y, w, h, r)
+    cairo_set_source_surface(cr, sheet, -PAD, -PAD)
+    if GA > 0.996 then cairo_fill(cr) else cairo_save(cr); cairo_clip(cr); cairo_paint_with_alpha(cr, GA); cairo_restore(cr) end
+    if main then rrect(cr, x, y, w, h, r); col(cr, main, 0.10); cairo_fill(cr) end
+    local lit = main or (hot > 0.02 and CYAN) or WHITE
+    local p = cairo_pattern_create_linear(0, y, 0, y + math.min(h, 220))
+    cairo_pattern_add_color_stop_rgba(p, 0, WHITE[1], WHITE[2], WHITE[3], (0.075 + 0.03 * hot) * GA)
+    cairo_pattern_add_color_stop_rgba(p, 1, WHITE[1], WHITE[2], WHITE[3], 0.015 * GA)
+    rrect(cr, x, y, w, h, r); cairo_set_source(cr, p); cairo_fill(cr); cairo_pattern_destroy(p)
+    p = cairo_pattern_create_linear(0, y, 0, y + h)
+    cairo_pattern_add_color_stop_rgba(p, 0, lit[1], lit[2], lit[3], (main and 0.55 or 0.20 + 0.60 * hot) * GA)
+    cairo_pattern_add_color_stop_rgba(p, 1, lit[1], lit[2], lit[3], (main and 0.22 or 0.04 + 0.36 * hot) * GA)
+    rrect(cr, x + 0.5, y + 0.5, w - 1, h - 1, r - 0.5); cairo_set_source(cr, p); cairo_set_line_width(cr, 1); cairo_stroke(cr)
+    cairo_pattern_destroy(p)
+end
+
 -- a section with its dark backing (text stays readable on any wallpaper); hot = 0..1 how lit up it is
 local function card(cr, x, y, w, h, title, note, hot, right)
-    rrect(cr, x, y, w, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
-    if hot > 0.02 then rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, 5); col(cr, CYAN, 0.12 * hot); cairo_stroke(cr) end
-    rrect(cr, x, y, w, h, 12); cairo_set_line_width(cr, 1 + 0.4 * hot)
-    col(cr, hot > 0.02 and CYAN or WHITE, 0.13 + 0.7 * hot); cairo_stroke(cr)
+    tile(cr, x, y, w, h, 14, hot)
     if not title then return end
     local adv = text(cr, title, x + 15.5, y + 28, SANS, 15, true, TEXT, 1, 'l')
     if note then text(cr, note, x + 26 + adv, y + 28, SANS, 12.5, false, SOFT, 1, 'l') end
@@ -484,7 +533,7 @@ local sprA, sprS, sprQ, sprP = {}, {}, {}, {}
 local toast, toast_at, toast_tw, press = nil, 0, {}, nil   -- a short message; the thing just clicked flashes
 local regions, plots = {{}, {}}, {{}, {}}         -- clickable areas / charts per view
 local cur = 1                                     -- view being drawn (index into the two above)
-local W, H = 1000, 1508
+W, H = 1000, 1508
 local GAP = 12
 local want_since
 
@@ -498,9 +547,8 @@ end
 local function button(cr, label, x, y, w, on, fn, h)
     h = h or 28
     rrect(cr, x, y, w, h, 8)
-    col(cr, CYAN, on and 0.28 or 0.12); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, on and 1.4 or 1); col(cr, CYAN, on and 1 or 0.4); cairo_stroke(cr)
-    text(cr, label, x + w / 2, y + h / 2 + 4.5, SANS, 12.5, true, on and WHITE or TEXT, 1, 'c')
+    col(cr, on and CYAN or WHITE, on and 1 or 0.10); cairo_fill(cr)
+    text(cr, label, x + w / 2, y + h / 2 + 4.5, SANS, 12.5, true, on and BG or TEXT, 1, 'c')
     if GA > 0.9 then region(x, y, w, h, fn, 8) end
 end
 local function bwidth(cr, label) return width_of(cr, label, SANS, 12.5, true) + 24 end
@@ -717,7 +765,7 @@ local function strip_title(cr, x, y, w, label, note, c)
     text(cr, label, x + 18, y, SANS, 12, true, TEXT, 1, 'l')
     text(cr, note, x + w, y, SANS, 12, false, SOFT, 1, 'r')
 end
-local function baseline(cr, x, y, w) cairo_set_line_width(cr, 1); col(cr, WHITE, 0.22); seg(cr, x, y, x + w, y) end
+local function baseline(cr, x, y, w) cairo_set_line_width(cr, 1); col(cr, WHITE, 0.12); seg(cr, x, y, x + w, y) end
 
 -- registers a chart group for the crosshair
 local function plot(p) if GA > 0.9 then plots[cur][#plots[cur] + 1] = p end end
@@ -761,8 +809,7 @@ end
 -- frame of an opened row
 local function row_frame(cr, y, h, e)
     if e <= 0.01 then return end
-    rrect(cr, 8.5, y + 1, W - 17, h - 2, 9); col(cr, CYAN, 0.10 * e); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1.4); col(cr, CYAN, 0.85 * e); cairo_stroke(cr)
+    rrect(cr, 8.5, y + 1, W - 17, h - 2, 9); col(cr, CYAN, 0.12 * e); cairo_fill(cr)
 end
 
 -- charts and lists of an opened site or query
@@ -924,7 +971,7 @@ local function draw_summary(cr, d, y1, h1, eA)
     local bw = (W - 32 - 24) / 3
     local function box(i, title, icon, c, note)
         local x = 16 + (i - 1) * (bw + 12)
-        rrect(cr, x, y1 + 162, bw, 146, 9); col(cr, WHITE, 0.045); cairo_fill(cr)
+        if i > 1 then cairo_set_line_width(cr, 1); col(cr, WHITE, 0.10); seg(cr, x - 6.5, y1 + 172, x - 6.5, y1 + 300) end
         if icon then ICON(cr, icon, x + 12, y1 + 172, 14, c, 1) else tri(cr, x + 18, y1 + 179.5, i == 1, c, 5.5) end
         local adv = text(cr, title, x + 33, y1 + 184, SANS, 13, true, TEXT, 1, 'l')
         if note then text(cr, note, x + 41 + adv, y1 + 184, SANS, 12, false, SOFT, 1, 'l') end
@@ -1329,7 +1376,7 @@ function draw_compare(cr, d, g)
         local on = is_sel(s.host)
         local c = colour_of(s.host)
         rrect(cr, cx, cy, cw - 6, 28, 7); col(cr, on and c or WHITE, on and 0.22 or 0.05); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, on and c or WHITE, on and 1 or 0.16); cairo_stroke(cr)
+        cairo_new_path(cr)
         if on then ICON(cr, 'ok', cx + 7, cy + 7, 14, c, 1, 2.4)
         else rrect(cr, cx + 10, cy + 10, 8, 8, 2); cairo_set_line_width(cr, 1.2); col(cr, SOFT, 0.8); cairo_stroke(cr) end
         local vw = text(cr, commas(s.i), cx + cw - 15, cy + 18.5, SANS, 12, false, SOFT, 1, 'r')
@@ -1346,8 +1393,7 @@ function draw_compare(cr, d, g)
     for p = 1, 4 do
         local y, h = g.py[p], g.ph[p]
         local e = sprP[p] and sprP[p].x or 0
-        rrect(cr, 0.5, y, W - 1, h, 12); col(cr, BG, CARD_TINT); cairo_fill(cr)
-        rrect(cr, 0.5, y, W - 1, h, 12); cairo_set_line_width(cr, 1 + 0.4 * e); col(cr, e > 0.02 and CYAN or WHITE, 0.13 + 0.6 * e); cairo_stroke(cr)
+        tile(cr, 0.5, y, W - 1, h, 14, e)
         local adv = text(cr, PANELS[p], 16, y + 25, SANS, 14, true, TEXT, 1, 'l')
         local note = p == 4 and '1 is the top'
             or (p <= 2 and (cmp.scale == '% of own best' and "% of each site's own best " .. d.per
@@ -1403,8 +1449,7 @@ function draw_compare(cr, d, g)
     for i, o in ipairs(ins) do
         local ix = (i - 1) * (iw + 10)
         local c = o[5]
-        rrect(cr, ix + 0.5, g.iy, iw - 1, g.ih, 12); col(cr, BG, CARD_TINT); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, WHITE, 0.13); cairo_stroke(cr)
+        tile(cr, ix + 0.5, g.iy, iw - 1, g.ih, 14, 0)
         if i <= 2 then tri(cr, ix + 20, g.iy + 21.5, i == 1, c, 5) else ICON(cr, i == 3 and 'star' or 'info', ix + 13, g.iy + 14, 14, c, 1) end
         text(cr, o[1], ix + 34, g.iy + 26, SANS, 12.5, true, SOFT, 1, 'l')
         text(cr, fit(cr, o[2], SANS, 15, true, iw - 28), ix + 14, g.iy + 54, SANS, 15, true, TEXT, 1, 'l')
@@ -1559,7 +1604,7 @@ local function draw_overlay(cr, d, dt, g, gc)
     for _, r in ipairs(regions[view.want + 1]) do
         if inside(r.x, r.y, r.w, r.h) then
             rrect(cr, r.x, r.y, r.w, r.h, r.r); col(cr, r.c, 0.16); cairo_fill_preserve(cr)
-            cairo_set_line_width(cr, 1.5); col(cr, r.c, 1); cairo_stroke(cr)
+            cairo_set_line_width(cr, 1); col(cr, r.c, 0.45); cairo_stroke(cr)
         end
     end
     if press then
@@ -1583,55 +1628,6 @@ end
 
 -- ===== frame, header, main =====
 local next_load, switch = 0, false
-local glass_img, screen, glass_stamp
-local function load_glass(head)
-    local f = io.open(CACHE .. 'screens.txt', 'r')     -- xrandr --listmonitors, written by start.sh
-    if f then
-        for l in f:lines() do
-            local n, w, h, x, y = l:match('^%s*(%d+):%s+%S+%s+(%d+)/%d+x(%d+)/%d+%+(%d+)%+(%d+)')
-            if n and tonumber(n) == head then screen = {w = tonumber(w), h = tonumber(h), x = tonumber(x), y = tonumber(y)} end
-        end
-        f:close()
-    end
-    f = io.open(CACHE .. 'glass.png', 'rb')
-    local size = f and f:seek('end') or 0
-    if f then f:close() end
-    if size == glass_stamp then return false end
-    glass_stamp = size
-    if glass_img then cairo_surface_destroy(glass_img) end
-    glass_img = size > 0 and cairo_image_surface_create_from_png(CACHE .. 'glass.png') or nil
-    return true
-end
-local function draw_frame(cr, FW, FH)
-    local tint = 0.84
-    if glass_img and cairo_surface_status(glass_img) == CAIRO_STATUS_SUCCESS and screen then
-        -- the blurred wallpaper, placed exactly where the sharp one lies behind this window
-        local iw, ih = cairo_image_surface_get_width(glass_img), cairo_image_surface_get_height(glass_img)
-        local k = math.max(screen.w / iw, screen.h / ih)
-        cairo_save(cr)
-        rrect(cr, 1, 1, FW - 2, FH - 2, 16); cairo_clip(cr)
-        cairo_translate(cr, (screen.w - iw * k) / 2 - GAP_X, (screen.h - ih * k) / 2 - GAP_Y)
-        cairo_scale(cr, k, k)
-        cairo_set_source_surface(cr, glass_img, 0, 0)
-        cairo_paint(cr)
-        cairo_restore(cr)
-        tint = GLASS_TINT
-    end
-    rrect(cr, 1, 1, FW - 2, FH - 2, 16)
-    col(cr, BG, tint); cairo_fill(cr)
-    local sheen = cairo_pattern_create_linear(0, 0, FW * 0.5, FH)   -- light falling on the glass
-    cairo_pattern_add_color_stop_rgba(sheen, 0, 1, 1, 1, 0.055)
-    cairo_pattern_add_color_stop_rgba(sheen, 0.35, 1, 1, 1, 0.012)
-    cairo_pattern_add_color_stop_rgba(sheen, 1, 1, 1, 1, 0)
-    rrect(cr, 1, 1, FW - 2, FH - 2, 16)
-    cairo_set_source(cr, sheen); cairo_fill_preserve(cr); cairo_pattern_destroy(sheen)
-    cairo_set_line_width(cr, 1); col(cr, CYAN, 0.45); cairo_stroke(cr)
-    corners(cr, 5, 5, FW - 10, FH - 10, 26, CYAN, 0.14, 6)
-    corners(cr, 5, 5, FW - 10, FH - 10, 26, CYAN, 0.95, 2)
-    cairo_set_line_width(cr, 2); col(cr, MAGENTA, 0.9)
-    seg(cr, FW / 2 - 36, 5, FW / 2 + 36, 5); seg(cr, FW / 2 - 36, FH - 5, FW / 2 + 36, FH - 5)
-end
-
 -- ===== header =====
 local range_names, TAB, tab_rect, range_rect, draw_header, draw_synced
 do
@@ -1642,28 +1638,20 @@ local function pill_rect(cr, x, names, i)          -- names: texts, or {text, ..
     for k = 1, i - 1 do x = x + w(k) + 2 end
     return x, 5, w(i), 30
 end
-function tab_rect(cr, i) return pill_rect(cr, 192, TAB, i) end
-function range_rect(cr, i) return pill_rect(cr, 412, range_names, i) end
+function tab_rect(cr, i) return pill_rect(cr, 206, TAB, i) end
+function range_rect(cr, i) return pill_rect(cr, 424, range_names, i) end
 
 function draw_header(cr, d)
-    text(cr, 'SEARCH CONSOLE', 4, 26, DISPLAY, 15, true, CYAN, 1, 'l')
-    local lg = cairo_pattern_create_linear(0, 0, W, 0)
-    for _, s in ipairs({{0, CYAN}, {0.5, MAGENTA}, {1, CYAN}}) do
-        cairo_pattern_add_color_stop_rgba(lg, s[1], s[2][1], s[2][2], s[2][3], 0.9)
-    end
-    cairo_set_source(cr, lg); cairo_set_line_width(cr, 1); seg(cr, 0, 49, W, 49)
-    cairo_pattern_destroy(lg)
+    tile(cr, 0.5, -10, W - 1, 60, 14, 0)
+    text(cr, 'Search Console', 16, 26.5, SANS, 19, true, TEXT, 1, 'l')
     if d then
         local y = d.days > 300 and ' %Y' or ''
         local s = os.date('%d %b' .. y, day_time(d.meta[1])) .. ' to ' .. os.date('%d %b' .. y, day_time(d.meta[2]))
-        local w = math.max(188, width_of(cr, s, SANS, 13, true)) + 24
-        rrect(cr, W - w, 1, w, 43, 10); col(cr, BG, 0.5); cairo_fill(cr)
-        text(cr, s, W - 12, 18, SANS, 13, true, TEXT, 1, 'r')
+        text(cr, s, W - 16, 17, SANS, 13, true, TEXT, 1, 'r')
         return
     end
     local cx, cy = W / 2, 330
-    rrect(cr, cx - 330, cy - 110, 660, 250, 14); col(cr, BG, 0.6); cairo_fill_preserve(cr)
-    cairo_set_line_width(cr, 1.2); col(cr, WHITE, 0.16); cairo_stroke(cr)
+    tile(cr, cx - 330, cy - 110, 660, 250, 14, 0)
     dot(cr, cx, cy - 62, 23, CYAN, 0.2); ICON(cr, 'info', cx - 12, cy - 74, 24, CYAN, 1, 2.4)
     text(cr, 'No search figures yet', cx, cy - 4, SANS, 20, true, TEXT, 1, 'c')
     text(cr, 'How often your sites were seen and clicked in Google appears here. It is fetched every hour;', cx, cy + 26, SANS, 13, false, SOFT, 1, 'c')
@@ -1678,11 +1666,11 @@ function draw_synced(cr, d)
     local h, m = age // 3600, age % 3600 // 60
     local since = h >= 48 and string.format('%d days', h // 24) or (h > 0 and string.format('%d h %d min', h, m) or (m > 0 and m .. ' min' or age .. ' s'))
     local late = age > 6 * 3600 and RED or (age > 2 * 3600 and AMBER) or nil
-    local adv = text(cr, (late and 'not updated for ' or 'updated ') .. since .. (late and '' or ' ago'), W - 12, 36, SANS, 12.5, false, late and TEXT or SOFT, 1, 'r')
-    if late then ICON(cr, 'warn', W - 12 - adv - 20, 24, 14, late, 1)
+    local adv = text(cr, (late and 'not updated for ' or 'updated ') .. since .. (late and '' or ' ago'), W - 16, 36, SANS, 12.5, false, late and TEXT or SOFT, 1, 'r')
+    if late then ICON(cr, 'warn', W - 16 - adv - 20, 24, 14, late, 1)
     else
         local pulse = 0.5 + 0.5 * math.sin(T * 2.2)
-        dot(cr, W - 12 - adv - 11, 31.5, 4 + 3 * pulse, GREEN, 0.10 + 0.14 * (1 - pulse)); dot(cr, W - 12 - adv - 11, 31.5, 3, GREEN, 1)
+        dot(cr, W - 16 - adv - 11, 31.5, 4 + 3 * pulse, GREEN, 0.10 + 0.14 * (1 - pulse)); dot(cr, W - 16 - adv - 11, 31.5, 3, GREEN, 1)
     end
     if inside(W - 220, 0, 220, 44) then
         tooltip(cr, {{string.format('fetched %s, %d:%02d:%02d ago, %s', os.date('%d %b at %H:%M:%S', at), h, m, age % 60,
@@ -1797,7 +1785,7 @@ function conky_gsc()
     if not drawn.frame then
         local c = layer_begin(cs, 'frame')
         GA = 1
-        draw_frame(c, FW, FH); cairo_translate(c, PAD, PAD); draw_header(c, d)
+        cairo_translate(c, PAD, PAD); draw_header(c, d)
         cairo_destroy(c)
         drawn.frame = true
     end
@@ -1869,7 +1857,7 @@ function conky_gsc()
     cairo_pattern_add_color_stop_rgba(sg, 0.8, 0.5 + CYAN[1] / 2, 0.5 + CYAN[2] / 2, 0.5 + CYAN[3] / 2, 0.95)
     cairo_pattern_add_color_stop_rgba(sg, 1, CYAN[1], CYAN[2], CYAN[3], 0)
     cairo_set_source(cr, sg); cairo_set_line_width(cr, 2)
-    seg(cr, math.max(30, sx), 1.5, math.min(sx + span, FW - 30), 1.5)
+    seg(cr, math.max(36, sx), 8.5, math.min(sx + span, FW - 36), 8.5)
     cairo_pattern_destroy(sg)
 
     cairo_translate(cr, PAD, PAD)
@@ -1878,18 +1866,16 @@ function conky_gsc()
     local x2, _, w2 = tab_rect(cr, 2)
     local tx, tw = mix(x1, x2, tabs_v), mix(w1, w2, tabs_v)
     local function trough(x, w)
-        rrect(cr, x, ty - 3, w, th + 6, 10); col(cr, BG, 0.5); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1); col(cr, WHITE, 0.14); cairo_stroke(cr)
+        rrect(cr, x, ty - 3, w, th + 6, th / 2 + 3); col(cr, WHITE, 0.07); cairo_fill(cr)
     end
     local function chosen(x, w)
-        rrect(cr, x, ty, w, th, 8); col(cr, CYAN, 0.28); cairo_fill_preserve(cr)
-        cairo_set_line_width(cr, 1.4); col(cr, CYAN, 1); cairo_stroke(cr)
+        rrect(cr, x, ty, w, th, th / 2); col(cr, CYAN, 1); cairo_fill(cr)
     end
     trough(x1 - 3, x2 + w2 - x1 + 6); chosen(tx, tw)
     for i = 1, 2 do
         local x, y, w, h = tab_rect(cr, i)
         local on = math.abs(tabs_v - TAB[i][2]) < 0.5
-        text(cr, TAB[i][1], x + w / 2, y + 19.5, SANS, 13, on, on and WHITE or TEXT, 1, 'c')
+        text(cr, TAB[i][1], x + w / 2, y + 19.5, SANS, 13, on, on and BG or TEXT, 1, 'c')
     end
     local a1 = range_rect(cr, 1)
     local a4, _, w4 = range_rect(cr, 4)
@@ -1900,20 +1886,20 @@ function conky_gsc()
     for i = 1, 4 do
         local x, y, w, h = range_rect(cr, i)
         local on = math.abs(range_v - i) < 0.5
-        text(cr, range_names[i], x + w / 2, y + 19.5, SANS, 13, on, on and WHITE or TEXT, 1, 'c')
+        text(cr, range_names[i], x + w / 2, y + 19.5, SANS, 13, on, on and BG or TEXT, 1, 'c')
     end
     for v = 1, 2 do
         if not regions[v].tabs then
             regions[v].tabs = true
             for i = 1, 4 do
                 local x, y, w, h = range_rect(cr, i)
-                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 8, c = CYAN, fn = function()
+                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = h / 2, c = CYAN, fn = function()
                     if i ~= range_i then range_i, next_load = i, 0; switch = true end
                 end})
             end
             for i = 1, 2 do
                 local x, y, w, h = tab_rect(cr, i)
-                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = 8, c = CYAN, fn = function()
+                table.insert(regions[v], {x = x, y = y, w = w, h = h, r = h / 2, c = CYAN, fn = function()
                     if view.want ~= TAB[i][2] then view.want = TAB[i][2]; focus, panel, cmp.hover = nil, 0, nil end
                 end})
             end

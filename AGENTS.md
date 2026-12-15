@@ -44,7 +44,7 @@ extensions, terminal settings or a `.bashrc` prompt that `install.sh` would add 
 ## 3. Desktop
 
 Read `install.sh` first. What it changes: apt packages; `~/.themes/Neon-Grid`; `~/.config/{conky,kitty,rofi,
-fastfetch,gtk-3.0,starship.toml,neon-grid}`; four Cinnamon extensions (others stay on); a wrapper `~/.local/bin/nemo`, a D-Bus entry for Nemo and a
+fastfetch,gtk-3.0,gtk-4.0,starship.toml,neon-grid}`; four Cinnamon extensions (others stay on); a wrapper `~/.local/bin/nemo`, a D-Bus entry for Nemo and a
 drop-in for gnome-terminal-server (smooth scrolling; `scroll/install --remove` takes them away); gsettings for theme,
 icons, cursor, default terminal and effects; the default gnome-terminal profile; blocks in `~/.bashrc` and
 `~/.xprofile`; the status line in `~/.claude/settings.json`; user services. It **replaces** existing kitty, rofi,

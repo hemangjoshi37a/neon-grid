@@ -373,27 +373,35 @@ def terminal(p):
     subprocess.run(['dconf', 'write', TERMINAL + 'palette', repr(pal)], check=True)
 
 
+NEON = {'bg': 0x080a14, 'bg_alt': 0x141a2b, 'line': 0x2b3350, 'text': 0xd6f6ff, 'dim': 0x8e98b8,
+        'primary': 0x00f0ff, 'primary_hi': 0xb8f6ff, 'primary_container': 0x00525c}
+
+
 def gtk4(p):
-    """libadwaita apps ignore themes but read this file (open apps need reopening)."""
+    """libadwaita apps ignore themes but read ~/.config/gtk-4.0/gtk.css (open apps need reopening). The colours go
+    into that file itself: Ubuntu's AppArmor rules let confined apps (Loupe) read no other file in the folder."""
     GTK4.mkdir(parents=True, exist_ok=True)
-    main, line = GTK4 / 'gtk.css', '@import url("neon-palette.css");'
+    h = {k: hx((p or NEON)[k]) for k in NEON}
+    pairs = {'accent-color': 'primary', 'accent-bg-color': 'primary', 'accent-fg-color': 'bg',
+             'window-bg-color': 'bg', 'window-fg-color': 'text', 'view-bg-color': 'bg', 'view-fg-color': 'text',
+             'headerbar-bg-color': 'bg_alt', 'headerbar-fg-color': 'text', 'headerbar-backdrop-color': 'bg',
+             'sidebar-bg-color': 'bg_alt', 'sidebar-fg-color': 'text', 'sidebar-backdrop-color': 'bg_alt',
+             'secondary-sidebar-bg-color': 'bg_alt', 'secondary-sidebar-fg-color': 'text', 'secondary-sidebar-backdrop-color': 'bg_alt',
+             'card-bg-color': 'bg_alt', 'card-fg-color': 'text', 'dialog-bg-color': 'bg_alt', 'dialog-fg-color': 'text',
+             'popover-bg-color': 'bg_alt', 'popover-fg-color': 'text', 'overview-bg-color': 'bg', 'overview-fg-color': 'text',
+             'thumbnail-bg-color': 'bg_alt', 'thumbnail-fg-color': 'text'}
+    roles = {'nk_bg': 'bg', 'nk_raise': 'bg_alt', 'nk_text': 'text', 'nk_dim': 'dim', 'nk_accent': 'primary',
+             'nk_hi': 'primary_hi', 'nk_fill': 'primary_container', 'nk_line': 'line'}
+    css = (''.join(f'@define-color {k.replace("-", "_")} {h[v]};\n' for k, v in pairs.items()) +
+           ''.join(f'@define-color {k} {h[v]};\n' for k, v in roles.items()) +
+           ':root {\n' + ''.join(f'  --{k}: {h[v]};\n' for k, v in pairs.items()) + '}\n')
+    main = GTK4 / 'gtk.css'
+    begin, end = '/* >>> neon-palette (generated) */\n', '/* <<< neon-palette */\n'
     old = main.read_text() if main.is_file() else ''
-    if p is None:
-        write(GTK4 / 'neon-palette.css', '/* neon-palette: standard colours in use */\n')
-    else:
-        h = {k: hx(v) for k, v in p.items()}
-        pairs = {'accent-color': 'primary', 'accent-bg-color': 'primary_container',
-                 'accent-fg-color': 'on_primary_container', 'window-bg-color': 'bg', 'window-fg-color': 'text',
-                 'view-bg-color': 'bg', 'view-fg-color': 'text', 'headerbar-bg-color': 'bg_alt',
-                 'headerbar-fg-color': 'text', 'headerbar-backdrop-color': 'bg', 'sidebar-bg-color': 'bg_alt',
-                 'sidebar-fg-color': 'text', 'sidebar-backdrop-color': 'bg_alt', 'card-bg-color': 'bg_alt',
-                 'card-fg-color': 'text', 'dialog-bg-color': 'bg_alt', 'dialog-fg-color': 'text',
-                 'popover-bg-color': 'bg_alt', 'popover-fg-color': 'text'}
-        write(GTK4 / 'neon-palette.css', '/* written by neon-palette */\n' +
-              ''.join(f'@define-color {k.replace("-", "_")} {h[v]};\n' for k, v in pairs.items()) +
-              ':root {\n' + ''.join(f'  --{k}: {h[v]};\n' for k, v in pairs.items()) + '}\n')
-    if line not in old:
-        write(main, line + '\n' + old)
+    old = old.replace('@import url("neon-palette.css");\n', '').replace('@import url("neon-palette.css");', '')
+    old = re.sub(re.escape(begin) + r'.*?' + re.escape(end), '', old, flags=re.S)
+    write(main, begin + css + end + old)
+    (GTK4 / 'neon-palette.css').unlink(missing_ok=True)     # where they were before
 
 
 def starship(p):
@@ -418,7 +426,8 @@ class Recolour:
     same lightness in the wallpaper's neutral; reds, oranges and pure greys unchanged."""
     EXACT = {(0, 240, 255): 'primary', (255, 43, 214): 'tertiary', (214, 246, 255): 'text',
              (122, 134, 168): 'dim', (0, 58, 64): 'primary_container',
-             (184, 246, 255): 'on_primary_container', (20, 26, 43): 'bg_alt'}
+             (184, 246, 255): 'on_primary_container', (20, 26, 43): 'bg_alt',
+             (8, 10, 20): 'bg'}
 
     def __init__(self, s, p):
         from materialyoucolor.hct import Hct
@@ -523,6 +532,37 @@ def build_theme(name, s, p):
     os.replace(tmp, out)
 
 
+# The four window buttons, the same shapes in every toolkit (Muffin, GTK 3, GTK 4 and libadwaita take them from the icon theme).
+GLYPHS = {
+    'window-minimize': '<rect x="3" y="10" width="10" height="2" rx=".6"/>',
+    'window-maximize': '<path fill-rule="evenodd" d="M4.2 3h7.6A1.2 1.2 0 0 1 13 4.2v7.6a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 11.8V4.2A1.2 1.2 0 0 1 4.2 3zM4.8 4.8v6.4h6.4V4.8z"/>',
+    'window-restore': '<path fill-rule="evenodd" d="M3.2 5.5h6.1a1.2 1.2 0 0 1 1.2 1.2v6.1A1.2 1.2 0 0 1 9.3 14H3.2A1.2 1.2 0 0 1 2 12.800V6.700A1.2 1.2 0 0 1 3.200 5.500zM3.700 7.200v5.100h5.100V7.200z"/>'
+                      '<path d="M5.500 2h7.300A1.200 1.200 0 0 1 14 3.200v7.300h-1.700V3.700H5.500z"/>',
+    'window-close': '<path d="M4.270 3 8 6.730 11.730 3 13 4.270 9.270 8 13 11.730 11.730 13 8 9.270 4.270 13 3 11.730 6.730 8 3 4.270z"/>',
+}
+
+
+def build_glyphs(tmp):
+    d = tmp / 'scalable/actions'
+    d.mkdir(parents=True)
+    for k, v in GLYPHS.items():
+        (d / f'{k}-symbolic.svg').write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="#bebebe">{v}</g></svg>\n')
+    return ['[scalable/actions]', 'Context=Actions', 'Size=16', 'Type=Scalable', 'MinSize=8', 'MaxSize=512', '']
+
+
+def plain_icons():
+    """For the neon colours: Papirus-Dark with our window buttons."""
+    out = ICONS / 'Neon-Grid'
+    tmp = ICONS / '.Neon-Grid.tmp'
+    shutil.rmtree(tmp, ignore_errors=True)
+    part = build_glyphs(tmp)
+    (tmp / 'index.theme').write_text('\n'.join(['[Icon Theme]', 'Name=Neon-Grid', 'Comment=Papirus with the Neon-Grid window buttons',
+                                                'Inherits=Papirus-Dark,Papirus,hicolor', 'FollowsColorScheme=true', 'Directories=scalable/actions', ''] + part))
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+
+
 def build_icons(name, s):
     out = ICONS / name
     if out.is_dir() or not PAPIRUS.is_dir():
@@ -546,7 +586,7 @@ def build_icons(name, s):
                 (d / f.name).write_text(re.sub(r'#([0-9a-fA-F]{6})\b', on_hex, f.read_text()))
     ini = ['[Icon Theme]', f'Name={name}', 'Comment=Wallpaper-coloured folders (neon-palette)',
            'Inherits=Papirus-Dark,Papirus,hicolor', 'FollowsColorScheme=true', 'Directories=' +
-           ','.join(f'{n}x{n}/places' for n in sizes), '']
+           ','.join([f'{n}x{n}/places' for n in sizes] + ['scalable/actions']), ''] + build_glyphs(tmp)
     for n in sizes:
         ini += [f'[{n}x{n}/places]', 'Context=Places', f'Size={n}'] + (
             ['Type=Scalable', 'MinSize=64', 'MaxSize=512'] if n == 64 else ['Type=Fixed']) + ['']
@@ -572,12 +612,16 @@ def theme(s, p):
         build_icons(name, s)
         if (ICONS / name).is_dir():
             icons = name
+    elif PAPIRUS.is_dir():
+        ICONS.mkdir(parents=True, exist_ok=True)
+        plain_icons()
+        icons = 'Neon-Grid'
     ours = lambda v: v == 'Neon-Grid' or v.startswith(PREFIX)
     gset('org.cinnamon.theme', 'name', name, ours)
     gset('org.cinnamon.desktop.wm.preferences', 'theme', name, ours)
     for schema in ('org.cinnamon.desktop.interface', 'org.gnome.desktop.interface'):
         gset(schema, 'gtk-theme', name, ours)
-        gset(schema, 'icon-theme', icons, lambda v: v == 'Papirus-Dark' or v.startswith(PREFIX))
+        gset(schema, 'icon-theme', icons, lambda v: v in ('Papirus-Dark', 'Neon-Grid') or v.startswith(PREFIX))
     # keep the current and the previous set (an app may still be reading it)
     for parent in (THEMES, ICONS):
         old = sorted((d for d in parent.glob(PREFIX + '*') if d.is_dir() and d.name != name),

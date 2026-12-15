@@ -13,9 +13,11 @@ import glob
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
+import threading
 import time
 import zlib
 from collections import deque
@@ -486,8 +488,12 @@ def main():
     keep = {"ctemp": 0.0, "gtemp": 0.0, "fan1": 0.0, "fan2": 0.0, "gpu": 0.0,
             "vused": 0.0, "vtot": 1.0}
 
+    asked = threading.Event()                 # "check again" on the panel: everything, also what is looked at rarely
+    signal.signal(signal.SIGUSR1, lambda *_: asked.set())
     while True:
-        time.sleep(INTERVAL)
+        if asked.wait(INTERVAL):
+            asked.clear()
+            tick, health_at = 0, -1e9
         now = time.monotonic()
         dt, last = now - last, now
         app = table.sample(dt, apps)

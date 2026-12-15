@@ -1,0 +1,3 @@
+Neon Sans and Neon Sans Display are made from Inter 4.1 (https://github.com/rsms/inter) with
+tools/make_font.py: fewer scripts, digits of equal width built in, SemiBold as the bold.
+Copyright 2016-2023 The Inter Project Authors. SIL Open Font License 1.1, see OFL.txt.

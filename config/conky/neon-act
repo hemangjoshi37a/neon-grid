@@ -5,6 +5,7 @@ the collector's own process list; nothing from the panel is ever run as a comman
   neon-act end|restart|nice <app id>   the app's own processes (never system or desktop ones)
   neon-act fan AUTO|BETTER_AUTO|MAX    through victus-control
   neon-act profile power-saver|balanced|performance
+  neon-act refresh now                 the collector looks at everything again
   neon-act open <name>                 one of OPEN below
 """
 import json
@@ -105,6 +106,8 @@ def main():
     elif what == "profile" and arg in ("power-saver", "balanced", "performance"):
         r = subprocess.run(["powerprofilesctl", "set", arg], capture_output=True)
         say("Power profile: " + arg if r.returncode == 0 else "Could not change the power profile")
+    elif what == "refresh":
+        subprocess.run(["systemctl", "--user", "kill", "--kill-whom=main", "-s", "USR1", "neon-deck.service"], capture_output=True)
     else:
         raise SystemExit(2)
 

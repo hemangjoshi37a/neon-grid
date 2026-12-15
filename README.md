@@ -86,6 +86,13 @@ Each step starts from the picture the last one ended with.
 </tr>
 </table>
 
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/nemo.webp" alt="Nemo with the window frame, toolbar and side bar" width="100%"><br><b>Windows</b><br>One title bar for every program, with plain window buttons. The active window carries the accent line.</td>
+<td width="50%" valign="top"><img src="docs/settings.webp" alt="Cinnamon's System Settings" width="100%"><br><b>System apps</b><br>Settings, dialogs and newer GNOME apps use the same buttons, switches and fields.</td>
+</tr>
+</table>
+
 Windows pour into their taskbar button. Tooltips and pop-up menus ease in and out, in Cinnamon and in applications.
 Nemo and GNOME Terminal glide when you turn the wheel.
 
@@ -93,7 +100,7 @@ Nemo and GNOME Terminal glide when you turn the wheel.
 
 <img src="docs/hover.webp" alt="Command panel: cards open under the pointer" width="100%">
 
-**Command panel.** It starts with the answer: all fine, or what is wrong and what to do about it. Hover a card and it opens; click to pin it. End, restart or slow down an app, change the fan mode or
+**Command panel.** It starts with the answer: all fine, or what is wrong and what to do about it. A notice can be hidden for now or for good, and brought back at the bottom of the panel; the round arrow checks again. Hover a card and it opens; click to pin it. End, restart or slow down an app, change the fan mode or
 the power profile. The app table shows what each app does on the disk and on the network, and the Network and Storage
 cards list the same apps from their side. Storage shows each drive's health (life left, temperature, data written,
 as the drive itself reports it) and Power the battery's wear and charge cycles. Nothing here runs as root. The eye at the top right hides all widgets.
@@ -216,6 +223,7 @@ Neon-Grid works without it: temperatures then come from <code>hwmon</code> and <
 | Speeds and curves | top of `neon-motion@hjlabs/extension.js` and `neon-genie@hjlabs/extension.js` |
 | Widget translucency | `GLASS_TINT` in the two Conky Lua files |
 | Window translucency | `RULES` and `BARS` in `neon-opacity@hjlabs/extension.js` |
+| Notices you hid | `~/.config/neon-grid/notices`, or "hidden" at the bottom of the panel |
 | Scrolling without the glide | `scroll/install --remove` |
 | Theme changes | edit `~/.themes/Neon-Grid`, then `neon-palette refresh --force` (never edit `Neon-Grid-You-*`) |
 
@@ -259,7 +267,8 @@ docs/                     pictures
 <br>
 
 GPL-3.0 (`LICENSE`). `themes/Neon-Grid` is derived from [Sweet](https://github.com/EliverLara/Sweet), GPL-3.0. The Orbitron
-font in `fonts/` is under the SIL Open Font License 1.1 (`fonts/OFL.txt`). No logos are stored as source files: the boot
+font in `fonts/` is under the SIL Open Font License 1.1 (`fonts/OFL.txt`), and so is Neon Sans, made from
+[Inter](https://github.com/rsms/inter) (`fonts/NeonSans.txt`, `tools/make_font.py`). No logos are stored as source files: the boot
 screens draw the distribution's and the machine's own at install time, and some appear in the pictures. Ubuntu is a
 trademark of Canonical, Victus and Omen of HP; this project belongs to neither.
 

@@ -19,6 +19,7 @@ for d in conky kitty rofi fastfetch; do
     [ -e "$HOME/.config/$d" ] && cp -a "$HOME/.config/$d" "$BK/$d"
 done
 [ -f "$HOME/.config/gtk-3.0/gtk.css" ] && cp -a "$HOME/.config/gtk-3.0/gtk.css" "$BK/gtk.css"
+[ -f "$HOME/.config/gtk-4.0/gtk.css" ] && cp -a "$HOME/.config/gtk-4.0/gtk.css" "$BK/gtk4.css"
 [ -f "$HOME/.config/starship.toml" ] && cp -a "$HOME/.config/starship.toml" "$BK/starship.toml"
 
 say "Installing packages"
@@ -29,17 +30,18 @@ sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommen
     gcc libc6-dev pkg-config libcairo2-dev libx11-dev libxext-dev libxrandr-dev libxcomposite-dev libgtk-3-dev
 
 say "Installing theme, font, configs and extension"
-mkdir -p "$HOME/.themes" "$HOME/.local/share/fonts" "$HOME/.config/gtk-3.0" \
+mkdir -p "$HOME/.themes" "$HOME/.local/share/fonts" "$HOME/.config/gtk-3.0" "$HOME/.config/gtk-4.0" \
     "$HOME/.local/share/cinnamon/extensions" "$HOME/.config/systemd/user" \
     "$HOME/.config/autostart" "$HOME/.config/neon-grid"
 rm -rf "$HOME/.themes/Neon-Grid"
 cp -r "$HERE/themes/Neon-Grid" "$HOME/.themes/"
-cp "$HERE/fonts/Orbitron.ttf" "$HOME/.local/share/fonts/" && fc-cache -f
+cp "$HERE"/fonts/*.ttf "$HERE"/fonts/*.otf "$HOME/.local/share/fonts/" && fc-cache -f
 for d in conky kitty rofi fastfetch; do
     mkdir -p "$HOME/.config/$d" && cp -r "$HERE/config/$d/." "$HOME/.config/$d/"
 done
 cp "$HERE/config/starship.toml" "$HOME/.config/starship.toml"
 cp "$HERE/config/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+cp "$HERE/config/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
 [ -f "$HOME/.config/gtk-3.0/settings.ini" ] || \
     printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$HOME/.config/gtk-3.0/settings.ini"
 cp -r "$HERE/extensions/neon-opacity@hjlabs" "$HOME/.local/share/cinnamon/extensions/"
@@ -103,7 +105,7 @@ gs org.cinnamon.desktop.interface icon-theme 'Papirus-Dark'
 gs org.cinnamon.desktop.interface cursor-theme 'Bibata-Modern-Ice'
 gs org.cinnamon.theme name 'Neon-Grid'
 gs org.cinnamon.desktop.wm.preferences theme 'Neon-Grid'
-gs org.cinnamon.desktop.wm.preferences titlebar-font 'Orbitron Bold 9'
+gs org.cinnamon.desktop.wm.preferences titlebar-font 'Sans Bold 10'
 gs org.gnome.desktop.interface gtk-theme 'Neon-Grid'
 gs org.gnome.desktop.interface icon-theme 'Papirus-Dark'
 gs org.gnome.desktop.interface cursor-theme 'Bibata-Modern-Ice'
