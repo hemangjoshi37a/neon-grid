@@ -1,12 +1,14 @@
 #!/bin/sh
 # Neon-Grid: restarts the widgets when a screen is plugged in or out, so the Search Console board
 # only shows while the HDMI screen is there (start.sh starts it only with two or more screens).
-# Asks the X server every 4 s (cheap: --current does not probe the outputs); stops when X is gone.
-last=$(xrandr --current --listmonitors 2>/dev/null) || exit 0
+# Asks the X server every 4 s; stops when X is gone. Plain "--current" only: "--listmonitors" makes
+# the graphics driver read the laptop screen's data again every time, with or without --current.
+screens() { xrandr --current 2>/dev/null | sed -n 's/^\([^ ]*\) connected.* \([0-9]*x[0-9]*+[0-9]*+[0-9]*\).*/\1 \2/p' | grep .; }
+last=$(screens) || exit 0
 while sleep 4; do
-    now=$(xrandr --current --listmonitors 2>/dev/null) || exit 0
+    now=$(screens) || { xrandr --current >/dev/null 2>&1 && continue; exit 0; }
     [ "$now" = "$last" ] && continue
     sleep 3                                             # let Cinnamon finish arranging the screens
-    last=$(xrandr --current --listmonitors 2>/dev/null) || exit 0
+    last=$(screens) || continue
     "$HOME/.config/conky/start.sh"
 done

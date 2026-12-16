@@ -1408,13 +1408,13 @@ local function draw_disk(cr, g, e)
     local perday, left, grew, hrs = disk_pace()
     local say = 'Learning how fast it fills'
     if perday then
-        say = left and left < 60 and 'Full in ' .. about(left) or (grew > 0.05 and 'Filling slowly, no hurry' or (grew < -0.05 and 'Getting emptier' or 'Not filling up'))
+        say = left and left < 60 and 'Full in ' .. about(left) or (grew > 0.05 and 'Filling slowly, no hurry' or (grew < -0.05 and 'More room than before' or 'Not filling up'))
     end
     local lx = x
     if c then ICON(cr, 'warn', x, y + 95, 14, c, 1); lx = x + 20 end
     local adv2 = text(cr, say, lx, y + 107, SANS, 12.5, true, TEXT, 1, 'l')
     if grew then
-        local s = math.abs(grew) < 0.05 and 'no change' or string.format('%.1f GB %s in %.0f h', math.abs(grew), grew > 0 and 'more' or 'less', hrs)
+        local s = math.abs(grew) < 0.05 and 'no change' or string.format('%.1f GB %s in %.0f h', math.abs(grew), grew > 0 and 'filled' or 'freed', hrs)
         if width_of(cr, s, SANS, 12.5, false) < w - (lx - x) - adv2 - 12 then text(cr, s, x + w, y + 107, SANS, 12.5, false, SOFT, 1, 'r') end
     end
     local drives = d.ssd or {}
