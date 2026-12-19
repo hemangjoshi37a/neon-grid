@@ -2432,6 +2432,18 @@ StScrollBar {
 .menu .gwl-mark, .menu .gwl-side-mark { background-color: #00f0ff; }
 /* denser than other menus: the preview lies over windows of any colour, often white ones */
 .menu.gwl-preview.neon-glass { background-color: rgba(6, 8, 18, 0.72); }
+/* Window Grid: accents */
+.menu .wg-zone, .popup-menu .wg-zone, .menu .wg-part, .popup-menu .wg-part { background-color: rgba(0, 240, 255, 0.20); }
+.menu .wg-zone:hover, .popup-menu .wg-zone:hover, .menu .wg-zone:focus, .popup-menu .wg-zone:focus { background-color: #00f0ff; }
+.menu .wg-zone.wg-taken, .popup-menu .wg-zone.wg-taken { background-color: #003a40; border: 1px solid rgba(0, 240, 255, 0.6); }
+.menu .wg-squares, .popup-menu .wg-squares { color: #00f0ff; }
+.menu .wg-window:hover, .popup-menu .wg-window:hover { background-color: rgba(0, 240, 255, 0.12); }
+.menu .wg-window:selected, .popup-menu .wg-window:selected { background-color: #003a40; border: 1px solid rgba(0, 240, 255, 0.6); }
+.menu .wg-card, .popup-menu .wg-card, .menu .wg-restore, .popup-menu .wg-restore { background-color: rgba(0, 240, 255, 0.05); }
+.menu .wg-card:hover, .popup-menu .wg-card:hover, .menu .wg-restore:hover, .popup-menu .wg-restore:hover { background-color: rgba(0, 240, 255, 0.14); }
+.menu .wg-card:focus, .popup-menu .wg-card:focus, .menu .wg-restore:focus, .popup-menu .wg-restore:focus, .menu .wg-window:focus, .popup-menu .wg-window:focus { border: 1px solid #00f0ff; }
+.menu .wg-card-title, .popup-menu .wg-card-title { color: #d6f6ff; }
+.wg-preview { border: 2px solid #00f0ff; background-color: rgba(0, 240, 255, 0.22); }
 /* NK-END */
 
 
