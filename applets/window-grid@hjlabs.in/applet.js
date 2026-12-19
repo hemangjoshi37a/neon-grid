@@ -70,6 +70,7 @@ class Squares {
         this.cols = cols; this.rows = rows; this.now = now;
         this.actor.set_size(w, h);
         this.clear();
+        this.actor.queue_repaint();              // the dashed line may have moved
     }
     clear() { this._drop(); this._set(null, null); }
     zone() {
