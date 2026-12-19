@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Window Grid, the applet that arranges windows.   ./install            put it in the panel
+#                                                  ./install --remove   take it out again
+# The applets already in the panel keep their order. Works on its own, without the rest of Neon-Grid.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+U=window-grid@hjlabs.in
+TO="${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets"
+if [ "${1:-}" != --remove ]; then
+    mkdir -p "$TO/$U"
+    cp -r "$HERE/$U/." "$TO/$U/"
+fi
+python3 - "$U" "${1:-}" <<'PY'
+import ast, subprocess, sys
+uuid, remove = sys.argv[1], sys.argv[2] == '--remove'
+def gs(*a): return subprocess.run(['gsettings', *a], check=True, capture_output=True, text=True).stdout.strip()
+def read(key):
+    t = gs('get', 'org.cinnamon', key)
+    return [] if t.startswith('@as') else ast.literal_eval(t)
+applets = read('enabled-applets')                       # 'panel1:right:5:uuid:23'
+mine = [a for a in applets if a.split(':')[3] == uuid]
+if remove:
+    if mine: gs('set', 'org.cinnamon', 'enabled-applets', str([a for a in applets if a not in mine]))
+elif not mine:
+    panels = [p.split(':')[0] for p in read('panels-enabled')] or ['1']
+    panel = 'panel' + panels[0]
+    right = [a for a in applets if a.startswith(panel + ':right:')]
+    used = {int(a.split(':')[2]) for a in right}
+    free = [n for n in range(max(used, default=0)) if n not in used]
+    if free: place = free[-1]
+    else:                                               # no gap: first at the right, the others one further
+        place = 0
+        def shift(a):
+            p = a.split(':'); p[2] = str(int(p[2]) + 1); return ':'.join(p)
+        applets = [shift(a) if a in right else a for a in applets]
+    number = int(gs('get', 'org.cinnamon', 'next-applet-id'))
+    gs('set', 'org.cinnamon', 'next-applet-id', str(number + 1))
+    gs('set', 'org.cinnamon', 'enabled-applets', str(applets + [f'{panel}:right:{place}:{uuid}:{number}']))
+PY
+if [ "${1:-}" = --remove ]; then rm -rf "${TO:?}/$U"; echo "Window Grid removed"
+else echo "Window Grid is in the panel; Super+G opens it"; fi

@@ -125,6 +125,9 @@ t = sys.stdin.read().strip()
 on = [] if t.startswith("@as") else ast.literal_eval(t)
 print(on + [e for e in ("neon-opacity@hjlabs", "neon-genie@hjlabs", "neon-motion@hjlabs", "neon-notify@hjlabs") if e not in on])')"
 
+say "Window Grid: arrange windows from the panel (Super+G)"
+"$HERE/applets/install" || say "Window Grid skipped"
+
 # rofi launcher on Super+Space (only if no custom keybindings exist yet)
 if [ "$(gsettings get org.cinnamon.desktop.keybindings custom-list)" = "@as []" ]; then
     P=/org/cinnamon/desktop/keybindings/custom-keybindings/custom0/

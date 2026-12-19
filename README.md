@@ -51,7 +51,6 @@ This is one desktop with three wallpapers:
 > [Combined Monitor](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/combined-monitor-improvements/combined-monitor%40danipin) (graphs, details menu, far lighter),
 > [GPaste Reloaded](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/gpaste-reloaded-improvements/gpaste-reloaded%40feuerfuchs.eu) (search, pins, image previews),
 > [Weather](https://github.com/hemangjoshi37a/cinnamon-spices-applets/tree/weather-improvements/weather%40mockturtl) (wind forecast, rain outlook),
-> [Window Grid](https://github.com/hemangjoshi37a/window-grid-applet) (arrange windows: click a place, draw one, or all at once),
 > and [Cinnamon's own applets](https://github.com/hemangjoshi37a/cinnamon/tree/applet-improvements/applet-improvements): sound, network, calendar, notifications, power and printers (new menus), start menu, window list and removable drives (fixes).
 
 <a id="tour"></a>
@@ -93,6 +92,20 @@ Each step starts from the picture the last one ended with.
 <td width="50%" valign="top"><img src="docs/settings.webp" alt="Cinnamon's System Settings" width="100%"><br><b>System apps</b><br>Settings, dialogs and newer GNOME apps use the same buttons, switches and fields.</td>
 </tr>
 </table>
+
+### Window Grid
+
+An applet in the panel puts windows side by side. <kbd>Super</kbd>+<kbd>G</kbd> opens it, <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> makes an even grid at once.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/grid-place.webp" alt="Three windows put into one layout from the Window Grid menu" width="100%"><br><b>Click a place</b><br>It lights up on the screen before you click, and the next window is ready for the next place.</td>
+<td width="50%" valign="top"><img src="docs/grid-draw.webp" alt="Drawing a size on the squares, shown on the screen at the same time" width="100%"><br><b>Or draw your own</b><br>Drag over the squares; the size shows on the screen while you drag.</td>
+</tr>
+</table>
+
+It can also arrange all windows of a screen, save an arrangement and put it back, and undo every step. Layouts turn by themselves on an upright screen.
+Only want this part? Run `applets/install` (`--remove` takes it out), with any theme. It also has [its own repository](https://github.com/hemangjoshi37a/window-grid-applet), a fork of [gTile](https://github.com/shuairan/gTile).
 
 Windows pour into their taskbar button. Tooltips and pop-up menus ease in and out, in Cinnamon and in applications.
 Nemo and GNOME Terminal glide when you turn the wheel.

@@ -13,7 +13,8 @@ more is the one result that is never acceptable.**
 3. Desktop first (section 3). Only when that works, offer the boot parts (section 4), one at a time.
 4. Never edit files that belong to packages, never run `update-initramfs`, `dracut`, `update-grub` by hand:
    `neon-boot` does this with checks.
-5. Keep the arrangement of the person's panel and their wallpaper applet. Only styling changes.
+5. Keep the arrangement of the person's panel and their wallpaper applet. Only styling changes; the one addition is the
+   Window Grid applet, which `applets/install` puts into a free place without reordering the others.
 6. Never commit `.env`, keys, host names, site lists or screenshots of a real desktop.
 7. Do not open menus or move the pointer on a desktop somebody is using.
 8. Report what you saw, not what should have happened. Section 7 says what nobody has tested yet.
@@ -44,7 +45,7 @@ extensions, terminal settings or a `.bashrc` prompt that `install.sh` would add 
 ## 3. Desktop
 
 Read `install.sh` first. What it changes: apt packages; `~/.themes/Neon-Grid`; `~/.config/{conky,kitty,rofi,
-fastfetch,gtk-3.0,gtk-4.0,starship.toml,neon-grid}`; four Cinnamon extensions (others stay on); a wrapper `~/.local/bin/nemo`, a D-Bus entry for Nemo and a
+fastfetch,gtk-3.0,gtk-4.0,starship.toml,neon-grid}`; four Cinnamon extensions (others stay on); the panel applet `window-grid@hjlabs.in` (`applets/install --remove` takes it out); a wrapper `~/.local/bin/nemo`, a D-Bus entry for Nemo and a
 drop-in for gnome-terminal-server (smooth scrolling; `scroll/install --remove` takes them away); gsettings for theme,
 icons, cursor, default terminal and effects; the default gnome-terminal profile; blocks in `~/.bashrc` and
 `~/.xprofile`; the status line in `~/.claude/settings.json`; user services. It **replaces** existing kitty, rofi,
@@ -117,6 +118,7 @@ Edit the live file, apply, look, then copy it into the repository.
 | `neon-deck.py`, `neon-gsc.py` | `systemctl --user restart neon-deck`, `systemctl --user start neon-gsc` |
 | `~/.themes/Neon-Grid` | `neon-palette refresh --force`. Never edit the generated `Neon-Grid-You-*`. Edit `gtk.css` **and** `gtk-dark.css` |
 | A Cinnamon extension | take it out of `enabled-extensions` and put it back |
+| `applets/window-grid@hjlabs.in` | copy to `~/.local/share/cinnamon/applets/`, then take it out of the panel and put it back. Same files as in the repository `window-grid-applet`: change both. Colours are in `cinnamon.css` (`.wg-*`) |
 | `login/neon-splash.c` | build line is in `install.sh` |
 | `scroll/` | `scroll/install`; new Nemo and GNOME Terminal processes use it |
 | Anything in `boot/` or `login/greeter/` | `sudo ./boot/neon-boot install <part>` |
