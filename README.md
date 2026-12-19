@@ -19,9 +19,11 @@ and everything moves on bezier curves: GRUB, boot, login, desktop, widgets, term
 
 <div align="center">
 
-**Watch the 1-minute tour**
+**Watch how it looks and works (7½ minutes)**
 
-<a href="https://youtu.be/H0fQkE_bUsY"><img src="https://img.youtube.com/vi/H0fQkE_bUsY/maxresdefault.jpg" alt="Watch the Neon-Grid video on YouTube" width="80%"></a>
+<a href="https://youtu.be/_3lKsz_-3eg"><img src="https://img.youtube.com/vi/_3lKsz_-3eg/maxresdefault.jpg" alt="Watch the Neon-Grid explainer on YouTube" width="80%"></a>
+
+In a hurry? [The short tour takes a minute and a half](https://youtu.be/H0fQkE_bUsY).
 
 </div>
 
